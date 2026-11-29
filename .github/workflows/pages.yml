@@ -1,6 +1,6 @@
 name: Pages
 
-# Publishes the web build of the visualizer (site/ + the extension's engine, see `npm run build:site`) to GitHub Pages.
+# Publishes the web build of the visualizer (site/ + the extension's engine and the C++ compiler, see `npm run build:site`) to GitHub Pages.
 # One-time setup: Settings → Pages → Source: "GitHub Actions". After that every push to main redeploys.
 
 on:
@@ -26,6 +26,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # (build:site copies the C++ compiler out of node_modules, so it needs the install)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npm run build:site
       - uses: actions/upload-pages-artifact@v3
         with:

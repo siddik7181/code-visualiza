@@ -585,7 +585,7 @@ describe("the call tree of a JavaScript run", () => {
   });
 });
 
-describe("detectLanguage(): Python or JavaScript, for code selected on a page", () => {
+describe("detectLanguage(): Python, JavaScript or C++, for code selected on a page", () => {
   for (const ex of EXAMPLES) test(`${ex.lang} example: ${ex.title}`, () => assert.equal(detectLanguage(ex.code), ex.lang));
 
   test("short snippets", () => {
@@ -596,6 +596,20 @@ describe("detectLanguage(): Python or JavaScript, for code selected on a page", 
   });
 
   test("a tie (nothing tells) is Python", () => assert.equal(detectLanguage("x = 1"), "python"));
+
+  test("C++, from what only C++ writes (it has the braces and semicolons JavaScript has)", () => {
+    assert.equal(detectLanguage("#include <vector>\nint main() { return 0; }"), "cpp");
+    assert.equal(detectLanguage("int add(int a, int b) {\n    return a + b;\n}"), "cpp");
+    assert.equal(detectLanguage("class Solution {\npublic:\n    int f(vector<int>& nums) {\n        return nums[0];\n    }\n};"), "cpp");
+    assert.equal(detectLanguage("ListNode* r(ListNode* h) {\n    return h->next;\n}"), "cpp");
+    assert.equal(detectLanguage("std::cout << x << std::endl;"), "cpp");
+  });
+  test("what looks a little like C++ but isn't", () => {
+    assert.equal(detectLanguage("const f = (a, b) => {\n  return a + b;\n};"), "javascript"); // braces and semicolons alone
+    assert.equal(detectLanguage("function f(a) {\n  return a.next || null;\n}"), "javascript");
+    assert.equal(detectLanguage("const a = 5; // int f(int x) {"), "javascript");
+    assert.equal(detectLanguage("def f(a: list[int]) -> int:\n    return a[0]"), "python");
+  });
 });
 
 describe("the data view's story", () => {

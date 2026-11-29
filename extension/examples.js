@@ -1,7 +1,8 @@
-// The examples in the picker: one per kind of picture the visualizer draws, in Python and in JavaScript. `input` is the call to run; an
+// The examples in the picker: one per kind of picture the visualizer draws, in Python, JavaScript and C++ (which is compiled first, by Clang). `input` is the call to run; an
 // empty input runs a script as is, or gets a suggested call for code that only defines functions. The tests run every one of them.
 const ex = (group, title, code, input = "", lang = "python") => ({ group, title, code: code.trim(), input: input.trim(), lang });
 const js = (title, code, input = "") => ex("JavaScript", title, code, input, "javascript");
+const cpp = (title, code, input = "") => ex("C++", title, code, input, "cpp");
 
 export const EXAMPLES = [
   ex(
@@ -407,6 +408,211 @@ var maxProfit = function (prices) {
   }
   return best;
 };
+`,
+  ),
+  cpp(
+    "Fibonacci (call tree)",
+    `
+int fib(int n) {
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+}
+`,
+    "fib(5)",
+  ),
+  cpp(
+    "Two Sum (unordered_map)",
+    `
+class Solution {
+public:
+    vector<int> twoSum(vector<int>& nums, int target) {
+        unordered_map<int, int> seen;
+        for (int i = 0; i < nums.size(); i++) {
+            int need = target - nums[i];
+            if (seen.count(need)) return {seen[need], i};
+            seen[nums[i]] = i;
+        }
+        return {};
+    }
+};
+`,
+    `
+vector<int> nums = {2, 7, 11, 15};
+Solution().twoSum(nums, 9)
+`,
+  ),
+  cpp(
+    "Binary search",
+    `
+int search(vector<int>& nums, int target) {
+    int lo = 0, hi = nums.size() - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (nums[mid] == target) return mid;
+        if (nums[mid] < target) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return -1;
+}
+`,
+    `
+vector<int> nums = {1, 3, 5, 7, 9, 11, 13};
+search(nums, 9)
+`,
+  ),
+  cpp(
+    "Bubble sort (bars)",
+    `
+void bubbleSort(vector<int>& a) {
+    int n = a.size();
+    for (int i = 0; i < n - 1; i++) {
+        for (int j = 0; j < n - 1 - i; j++) {
+            if (a[j] > a[j + 1]) swap(a[j], a[j + 1]);
+        }
+    }
+}
+`,
+    `
+vector<int> a = {5, 2, 8, 1, 9, 3};
+bubbleSort(a);
+a
+`,
+  ),
+  cpp(
+    "Reverse a linked list",
+    `
+class Solution {
+public:
+    ListNode* reverseList(ListNode* head) {
+        ListNode* prev = nullptr;
+        ListNode* cur = head;
+        while (cur != nullptr) {
+            ListNode* next = cur->next;
+            cur->next = prev;
+            prev = cur;
+            cur = next;
+        }
+        return prev;
+    }
+};
+`,
+    "Solution().reverseList(linked({1, 2, 3, 4}))",
+  ),
+  cpp(
+    "Binary tree (inorder)",
+    `
+class Solution {
+public:
+    void inorder(TreeNode* node, vector<int>& out) {
+        if (!node) return;
+        inorder(node->left, out);
+        out.push_back(node->val);
+        inorder(node->right, out);
+    }
+    vector<int> inorderTraversal(TreeNode* root) {
+        vector<int> out;
+        inorder(root, out);
+        return out;
+    }
+};
+`,
+    "Solution().inorderTraversal(tree({4, 2, 6, 1, 3, 5, 7}))",
+  ),
+  cpp(
+    "Longest common subsequence (DP grid)",
+    `
+class Solution {
+public:
+    int longestCommonSubsequence(string a, string b) {
+        int m = a.size(), n = b.size();
+        vector<vector<int>> dp(m + 1, vector<int>(n + 1, 0));
+        for (int i = 1; i <= m; i++) {
+            for (int j = 1; j <= n; j++) {
+                if (a[i - 1] == b[j - 1]) dp[i][j] = dp[i - 1][j - 1] + 1;
+                else dp[i][j] = max(dp[i - 1][j], dp[i][j - 1]);
+            }
+        }
+        return dp[m][n];
+    }
+};
+`,
+    'Solution().longestCommonSubsequence("abcde", "ace")',
+  ),
+  cpp(
+    "BFS on a graph (queue)",
+    `
+vector<int> bfs(vector<vector<int>>& adj, int start) {
+    vector<int> order;
+    vector<bool> seen(adj.size(), false);
+    queue<int> q;
+    q.push(start);
+    seen[start] = true;
+    while (!q.empty()) {
+        int u = q.front();
+        q.pop();
+        order.push_back(u);
+        for (int v : adj[u]) {
+            if (!seen[v]) {
+                seen[v] = true;
+                q.push(v);
+            }
+        }
+    }
+    return order;
+}
+`,
+    `
+vector<vector<int>> adj = {{1, 2}, {0, 3}, {0, 3}, {1, 2, 4}, {3}};
+bfs(adj, 0)
+`,
+  ),
+  cpp(
+    "Min stack (a class)",
+    `
+class MinStack {
+    stack<int> st;
+    stack<int> mins;
+public:
+    void push(int val) {
+        st.push(val);
+        if (mins.empty() || val <= mins.top()) mins.push(val);
+    }
+    void pop() {
+        if (st.top() == mins.top()) mins.pop();
+        st.pop();
+    }
+    int top() { return st.top(); }
+    int getMin() { return mins.top(); }
+};
+
+int main() {
+    MinStack m;
+    m.push(-2);
+    m.push(0);
+    m.push(-3);
+    cout << "min: " << m.getMin() << endl;
+    m.pop();
+    cout << "top: " << m.top() << ", min: " << m.getMin() << endl;
+    return 0;
+}
+`,
+  ),
+  cpp(
+    "A plain script (no input)",
+    `
+int main() {
+    string text = "the cat and the hat and the bat";
+    map<string, int> counts;
+    string word;
+    stringstream words(text);
+    while (words >> word) counts[word]++;
+    string top;
+    for (auto& [w, c] : counts) {
+        if (top.empty() || c > counts[top]) top = w;
+    }
+    cout << "most common: " << top << " " << counts[top] << endl;
+    return 0;
+}
 `,
   ),
 ];

@@ -5,3 +5,7 @@ __pycache__/
 visualiza.zip
 visualiza-store-assets.zip
 _site/
+extension/vendor/clang/*
+!extension/vendor/clang/README.md
+!extension/vendor/clang/bundle.d.ts
+!extension/vendor/clang/LICENSE-*.txt

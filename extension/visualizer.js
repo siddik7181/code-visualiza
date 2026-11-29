@@ -114,9 +114,21 @@ const SYNTAX = {
     del: "delete",
     names: { list: "Array", dict: "Object", set: "Set" },
   },
+  cpp: {
+    none: "nullptr",
+    yes: "true",
+    no: "false",
+    push: "push_back",
+    unshift: "push_front",
+    shift: "pop_front",
+    drop: "erase",
+    del: "erase",
+    emptySet: "{}",
+    names: { list: "vector", dict: "map", set: "set" },
+  },
 };
 let SYN = SYNTAX.python;
-/** @param {string} lang "python" or "javascript" */
+/** @param {string} lang "python", "javascript" or "cpp" */
 export const setLanguage = (lang) => (SYN = SYNTAX[lang] || SYNTAX.python);
 export const isRef = (v) => v != null && typeof v === "object" && "r" in v;
 export const objOf = (v, heap) => (isRef(v) ? heap[v.r] : null);
@@ -146,7 +158,7 @@ export function fmt(v, heap, depth = 0) {
     case "deque":
       return `deque([${items(o.v, o.n)}])`;
     case "set":
-      return SYN.js ? `Set {${items(o.v, o.n)}}` : o.n ? `{${items(o.v, o.n)}}` : "set()";
+      return SYN.js ? `Set {${items(o.v, o.n)}}` : o.n ? `{${items(o.v, o.n)}}` : SYN.emptySet || "set()";
     case "dict": {
       const map = SYN.js && o.cls === "Map";
       const body = o.kv
@@ -1933,7 +1945,7 @@ export function clean(code) {
   return lines.map((l) => l.slice(pad)).join("\n");
 }
 
-/** Python or JavaScript, from how the code looks (code selected on a page doesn't say which). Ties go to Python. */
+/** Python, JavaScript or C++, from how the code looks (code selected on a page doesn't say which). Ties go to Python. */
 export function detectLanguage(code) {
   const count = (tests) => tests.filter((re) => re.test(code)).length;
   const py = count([
@@ -1953,6 +1965,18 @@ export function detectLanguage(code) {
     /\bthis\./,
     /\bconsole\.\w+\(/,
   ]);
+  // C++ has the braces and semicolons JavaScript has, so what counts is what only C++ writes: each of these is worth two
+  const cpp =
+    2 *
+    count([
+      /^\s*#\s*include\s*[<"]/m,
+      /\busing\s+namespace\b|\bstd::|\bnullptr\b|\b(cout|cin|endl)\b/,
+      /\b(vector|unordered_map|unordered_set|map|set|multiset|stack|queue|priority_queue|deque|pair|list|array)\s*<[\w:<>,\s*]+>/,
+      /\b(int|long|double|float|bool|char|void|auto|string|size_t)\s*[*&]*\s+\**\w+\s*\([^)]*\)\s*(const\s*)?(\{|$)/m,
+      /\b(public|private|protected)\s*:/,
+      /\w->\w/,
+    ]);
+  if (cpp > js && cpp > py) return "cpp"; // (a tie is not enough)
   return js > py ? "javascript" : "python";
 }
 
@@ -2006,6 +2030,7 @@ export function mountApp(host, picker, examples) {
     { ariaLabel: "Language" },
     h("option", { value: "python", textContent: "Python" }),
     h("option", { value: "javascript", textContent: "JavaScript" }),
+    h("option", { value: "cpp", textContent: "C++" }),
   );
   editor.setAttribute("autocapitalize", "off");
   const input = h("textarea.vz-input", {
@@ -3419,11 +3444,11 @@ export function mountApp(host, picker, examples) {
     syncRows();
     note.textContent = "";
     status.className = "vz-status";
-    status.textContent = (box && box.warm) || lang === "javascript" ? "Running…" : "Starting Python…";
+    status.textContent = lang === "cpp" ? "Compiling…" : (box && box.warm) || lang === "javascript" ? "Running…" : "Starting Python…";
     try {
       // LeetCode test cases (pasted from the problem) become calls of the code's function, its values built into the nodes its
       // parameters are (ListNode, TreeNode) from what the tracer reads in the code
-      let parsed = driver.trim() ? parseCases(driver) : null;
+      let parsed = driver.trim() && lang !== "cpp" ? parseCases(driver) : null; // (C++'s input is C++: statements, the last the call)
       let built = null,
         chosen = null,
         dropped = "";
