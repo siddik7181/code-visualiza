@@ -4,7 +4,8 @@
 // Insertions never add a line break, so a line in the trace is a line of the code:
 //   VZ_F("fn", line, params...);   at the top of each function body (its call, and its return when the scope ends)
 //   VZ_S(line, vars...);           before each statement, with the variables in scope there
-//   vz::R<T>(line, e)              around each returned value (not for `auto`, references, `void`, constructors)
+//   a returned value is logged and the return left as written: `vz::ret(line, x);` before `return x;`, `vz::R2(line, (e))` around any other
+//                                  expression (no type needed), `vz::R<T>(line, {..})` for a braced list (the function's type); not in void functions
 //   `{ VZ_S(...); stmt }`          for a body that is a single statement (`if (x) return;`)
 //   a friend declaration and a vz_visit(): after each class, the list of its fields (how a value of the class is shown)
 // Not instrumented (they run, but show no steps): lambdas, operators, destructors, constexpr functions, templates' classes, and
@@ -73,7 +74,8 @@ function clauseNames(/** @type {Node | null} */ c) {
 const paramNames = (/** @type {Node} */ params) =>
   kids(params).flatMap((p) => (p.type === "parameter_declaration" || p.type === "optional_parameter_declaration" ? namesOf(p) : []));
 
-/** What a function definition is: its name, parameters, the class it belongs to, and the type to wrap a returned value in (or null).
+const isStatic = (/** @type {Node} */ c) => c.type === "storage_class_specifier" && c.text === "static";
+/** What a function definition is: its name, parameters, the class it belongs to, and how its returned values are logged.
  * @param {Node} fn */
 function fnInfo(fn) {
   let d = field(fn, "declarator");
@@ -95,14 +97,26 @@ function fnInfo(fn) {
   const type = field(fn, "type");
   const specifiers = fn.children.filter((c) => c.type === "type_qualifier").map((c) => c.text);
   if (specifiers.some((s) => /^(constexpr|consteval)$/.test(s))) return null; // (a hook in one makes it never constant)
-  const text = type ? type.text + "*".repeat(ptr) : "";
-  const wrap = type && !ref && !/\b(auto|decltype)\b/.test(text) && text !== "void" ? text : null;
+  // the type as written, qualifiers too (`const char *`): a braced list is returned as that type
+  const text = type ? [...specifiers.filter((s) => /^(const|volatile)$/.test(s)), type.text].join(" ") + "*".repeat(ptr) : "";
+  const isVoid = !type || (type.text === "void" && !ptr);
   const paramList = field(d, "parameters");
-  return { name: nm.text, owner, paramList, params: paramList ? paramNames(paramList) : [], ret: wrap, hasType: !!type };
+  return {
+    name: nm.text,
+    owner,
+    paramList,
+    params: paramList ? paramNames(paramList) : [],
+    isStatic: fn.children.some(isStatic),
+    isVoid,
+    // `return {a, b};` needs the type; any other expression is passed through vz::R2, which doesn't (not for decltype(auto): R2 may return a reference)
+    ret: type && !ref && !isVoid && !/\b(auto|decltype)\b/.test(text) ? text : null,
+    forward: !isVoid && !/\bdecltype\b/.test(text),
+    hasType: !!type,
+  };
 }
 
 // ---------------------------------------------------------------- the whole program: classes, globals, functions
-/** @typedef {{ name: string, fields: string[], body: Node, end: number }} Cls */
+/** @typedef {{ name: string, fields: string[], statics: Set<string>, body: Node, end: number }} Cls */
 /** @param {Node} root */
 function survey(root) {
   /** @type {Map<string, Cls>} */ const classes = new Map();
@@ -120,12 +134,19 @@ function survey(root) {
         const body = field(c, "body"),
           name = field(c, "name")?.text;
         if (!body || !name) continue;
-        const cls = { name, fields: fieldsOf(body), body, end: c.endIndex };
+        /** @type {Cls} */ const cls = { name, fields: fieldsOf(body), statics: new Set(), body, end: c.endIndex };
         classes.set(name, cls);
         if (top) described.push(cls);
         for (const m of kids(body)) {
           const info = m.type === "function_definition" ? fnInfo(m) : null;
-          if (info) fns.push({ fn: m, info, cls });
+          if (info) {
+            fns.push({ fn: m, info, cls });
+            if (info.isStatic) cls.statics.add(info.name);
+          } else if (m.type === "field_declaration" && m.children.some(isStatic)) {
+            // a static method declared here, defined outside (it has no `this`, so no fields to show)
+            for (const d of m.childrenForFieldName("declarator"))
+              if (d.type === "function_declarator") cls.statics.add(field(d, "declarator")?.text ?? "");
+          }
         }
       } else if (c.type === "function_definition") {
         const info = fnInfo(c);
@@ -137,6 +158,8 @@ function survey(root) {
       } else if (c.type === "namespace_definition" || c.type === "linkage_specification") {
         const body = field(c, "body");
         if (body) visit(body, false);
+      } else if (/^preproc_(if|ifdef|elif|elifdef|elifndef|else)$/.test(c.type)) {
+        visit(c, top); // (what is inside #ifdef / #if is code too)
       } else if (c.type === "declaration" && top) {
         const storage = c.children.some((x) => x.type === "storage_class_specifier" && x.text === "extern");
         if (!storage) for (const name of namesOf(c)) globals.push({ name, at: c.startIndex });
@@ -162,12 +185,22 @@ const HOOKED = new Set([
   "continue_statement",
   "goto_statement",
 ]);
+/** `vector<int> b(a);` reads as a function prototype (b, taking an `a`) to a parser that doesn't know `a` is a variable. Inside a function it is a
+ * variable, built from `a`: a declarator whose parameters are only bare type-like names. (`int g(int);` and `Foo f();` stay prototypes.) */
+function looksLikeInit(/** @type {Node} */ d) {
+  if (d.type !== "function_declarator") return false;
+  const params = kids(field(d, "parameters") ?? d).filter((c) => c.type === "parameter_declaration");
+  return params.length > 0 && params.every((p) => !field(p, "declarator") && field(p, "type")?.type === "type_identifier");
+}
+/** The variables a local declaration makes (see looksLikeInit). */
+const localNames = (/** @type {Node} */ n) =>
+  n.childrenForFieldName("declarator").flatMap((d) => (looksLikeInit(d) ? declNames(field(d, "declarator")) : declNames(d)));
 /** A declaration that is only a type (`struct P {...};`) or a prototype has no run-time effect: no hook. */
 const definesOnly = (/** @type {Node} */ d) => {
   const t = field(d, "type");
   if (t && /^(class|struct|union|enum)_specifier$/.test(t.type) && field(t, "body")) return true;
   const ds = d.childrenForFieldName("declarator");
-  return ds.length > 0 && ds.every((x) => x.type === "function_declarator");
+  return ds.length > 0 && ds.every((x) => x.type === "function_declarator" && !looksLikeInit(x));
 };
 
 /** @param {Node} root @param {string} code */
@@ -179,7 +212,8 @@ export function instrument(root, code) {
   for (const { fn, info, cls } of fns) {
     const body = field(fn, "body");
     if (!body || body.type !== "compound_statement") continue;
-    const members = cls ? cls.fields : (info.owner && classes.get(info.owner)?.fields) || [];
+    const owner = cls ?? (info.owner ? classes.get(info.owner) : undefined);
+    const members = info.isStatic || owner?.statics.has(info.name) ? [] : (owner?.fields ?? []);
     const globalNames = globals.filter((g) => g.at < fn.startIndex).map((g) => g.name);
     /** the names the code can see at a point: its own variables (parameters first), then the class's fields, then globals */
     const visible = (/** @type {string[][]} */ scopes) =>
@@ -192,10 +226,11 @@ export function instrument(root, code) {
       statement(s, scopes);
       insert(s.endIndex, " }");
     };
-    const bodyOf = (/** @type {Node | null} */ b, /** @type {string[][]} */ scopes) => {
+    const bodyOf = (/** @type {Node | null} */ b, /** @type {string[][]} */ scopes, loop = false) => {
       if (!b) return;
-      if (b.type === "compound_statement") block(b, scopes);
-      else single(b, scopes);
+      if (b.type !== "compound_statement") single(b, scopes);
+      else if (loop && kids(b).length === 0) insert(b.startIndex + 1, ` ${hook(b, scopes)} `);
+      else block(b, scopes);
     };
     /** the statements of a `{}`, each preceded by a hook; a declaration's names are in scope after it */
     function block(/** @type {Node} */ b, /** @type {string[][]} */ outer) {
@@ -213,17 +248,25 @@ export function instrument(root, code) {
       const skip = s.type === "declaration" && definesOnly(s);
       if (!skip) insert(s.startIndex, `${hook(s, scopes)} `);
       statement(s, scopes);
-      if (s.type === "declaration") scopes.at(-1)?.push(...namesOf(s));
+      if (s.type === "declaration") scopes.at(-1)?.push(...localNames(s));
     }
     /** what is inside a statement: its bodies, and a returned value */
     function statement(/** @type {Node} */ s, /** @type {string[][]} */ scopes) {
       switch (s.type) {
         case "return_statement": {
           const v = kids(s)[0];
-          if (v && info.ret) {
-            const braced = v.type === "initializer_list";
-            insert(v.startIndex, `vz::R<${info.ret}>(${line(s)}, ${braced ? "" : "("}`);
-            insert(v.endIndex, braced ? ")" : "))");
+          if (v && !info.isVoid) {
+            if (v.type === "identifier")
+              insert(s.startIndex, `vz::ret(${line(s)}, ${v.text}); `); // (the return itself stays as written)
+            else if (v.type === "initializer_list") {
+              if (info.ret) {
+                insert(v.startIndex, `vz::R<${info.ret}>(${line(s)}, `);
+                insert(v.endIndex, ")");
+              }
+            } else if (info.forward) {
+              insert(v.startIndex, `vz::R2(${line(s)}, (`);
+              insert(v.endIndex, "))");
+            }
           }
           break;
         }
@@ -232,17 +275,17 @@ export function instrument(root, code) {
           break;
         case "for_statement": {
           const init = field(s, "initializer");
-          bodyOf(field(s, "body"), [...scopes, init?.type === "declaration" ? namesOf(init) : []]);
+          bodyOf(field(s, "body"), [...scopes, init?.type === "declaration" ? localNames(init) : []], true);
           break;
         }
         case "for_range_loop":
-          bodyOf(field(s, "body"), [...scopes, declNames(field(s, "declarator"))]);
+          bodyOf(field(s, "body"), [...scopes, declNames(field(s, "declarator"))], true);
           break;
         case "while_statement":
-          bodyOf(field(s, "body"), [...scopes, clauseNames(field(s, "condition"))]);
+          bodyOf(field(s, "body"), [...scopes, clauseNames(field(s, "condition"))], true);
           break;
         case "do_statement":
-          bodyOf(field(s, "body"), scopes);
+          bodyOf(field(s, "body"), scopes, true);
           break;
         case "switch_statement": {
           const b = field(s, "body");
@@ -402,6 +445,17 @@ export function outline(root) {
 // ---------------------------------------------------------------- which variables index which containers
 /** The per-function record the panel reads (the same shape tracer.js and tracer.py write); what C++ fills in: `idx` (a[i], for (i < a.size())),
  * `keys` (m[k], m.count(k)), `grid` (g[i][j]), and by declared type the stacks, queues and heaps. @param {Node} root */
+/** Two functions with one name (overloads): what either one indexes. @param {Pointers} a @param {Pointers} b @returns {Pointers} */
+function mergeRecords(a, b) {
+  const union = (/** @type {Record<string, string[]>} */ x, /** @type {Record<string, string[]>} */ y) =>
+    Object.fromEntries(
+      [...new Set([...Object.keys(x), ...Object.keys(y)])].map((k) => [k, [...new Set([...(x[k] ?? []), ...(y[k] ?? [])])].sort()]),
+    );
+  const grid = { ...a.grid };
+  for (const [k, [r, c]] of Object.entries(b.grid))
+    grid[k] = [[...new Set([...(grid[k]?.[0] ?? []), ...r])].sort(), [...new Set([...(grid[k]?.[1] ?? []), ...c])].sort()];
+  return { ...a, idx: union(a.idx, b.idx), keys: union(a.keys, b.keys), grid };
+}
 /** @returns {Record<string, Pointers>} */
 export function analyse(root) {
   const { fns } = survey(root);
@@ -417,7 +471,7 @@ export function analyse(root) {
           : /(^|::)priority_queue</.test(t)
             ? "heap"
             : null;
-      if (k) for (const name of namesOf(n)) kinds[k].add(name);
+      if (k) for (const name of n.type === "declaration" ? localNames(n) : namesOf(n)) kinds[k].add(name);
     }
     for (const c of n.namedChildren) types(c);
   })(root);
@@ -486,7 +540,7 @@ export function analyse(root) {
     })(fnBody);
     const sorted = (/** @type {Record<string, Set<string>>} */ m) =>
       Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].sort()]));
-    out[info.name] = {
+    const rec = {
       idx: sorted(idx),
       keys: sorted(keys),
       grid: Object.fromEntries(Object.entries(grid).map(([k, [r, c]]) => [k, [[...r].sort(), [...c].sort()]])),
@@ -501,6 +555,8 @@ export function analyse(root) {
       inplace: [],
       swaps: [],
     };
+    const before = out[info.name];
+    out[info.name] = before ? mergeRecords(before, rec) : rec;
   }
   return out;
 }

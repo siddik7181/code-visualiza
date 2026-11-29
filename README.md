@@ -103,7 +103,11 @@ structs), the call tree, and the story of each line.
   _test cases_ aren't read for C++ yet: write the call.
 - Limits: a run stops after 1,500 steps. **No exceptions** (`try` / `throw` don't compile: said with the line), no input (`cin` reads
   nothing), no threads, one file. Not shown step by step: lambdas, operators, destructors, `constexpr` functions, and the members of class
-  templates (they run). Reading an uninitialized variable shows what was in memory, as in C++.
+  templates (they run). A program that builds but that the visualizer can't rewrite (a variable-length array, say) is told so, by line.
+- What differs from running it without the visualizer: a returned temporary of a class type is moved once more (a move constructor that
+  prints prints one extra time); a lazy view (`views::iota`, `transform`) is shown as `<view>` and never iterated (that would run its code
+  again); reading an uninitialized variable shows what was in memory, as in C++; a pointer from `malloc` isn't followed (one from `new` is);
+  what a program writes to `cerr` is output, like `cout`.
 - The compiler loads on the first C++ run (a few seconds, no network); each run then takes ~1.5 s to compile.
 
 ## Privacy and permissions
@@ -148,7 +152,7 @@ structs), the call tree, and the story of each line.
 | `npm run format`       | Prettier: rewrites files to the project style (`format:check` only checks)                                                                                                                                    |
 | `npm run lint`         | ESLint: unused variables, `==`, `let` that should be `const`, and other likely bugs                                                                                                                           |
 | `npm run typecheck`    | TypeScript checks the JavaScript (no build step: Chrome loads `extension/` as is; JSDoc adds types where needed)                                                                                              |
-| `npm test`             | Unit tests (`test/*.test.mjs`, Node's test runner): the tracers, the call tree, the clean-up, language detection, the manifest, every example (C++ is really compiled, by the Clang in `node_modules`: ~25 s) |
+| `npm test`             | Unit tests (`test/*.test.mjs`, Node's test runner): the tracers, the call tree, the clean-up, language detection, the manifest, every example (C++ is really compiled, by the Clang in `node_modules`: ~45 s) |
 | `npm run test:e2e`     | End to end (`test/*.e2e.mjs`): loads the unpacked extension in Chrome and drives the panel (needs Chrome; `CHROME_PATH` to point at it)                                                                       |
 | `npm run check`        | format:check, lint, typecheck and the unit tests, in that order                                                                                                                                               |
 | `npm run vendor:clang` | Copies the C++ compiler from `node_modules/@yowasp/clang` into `extension/vendor/clang/` (~100 MB, not in git; `build` and `build:site` do it first)                                                          |
