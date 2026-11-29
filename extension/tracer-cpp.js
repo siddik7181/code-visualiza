@@ -21,33 +21,43 @@ const host = {
 /** @param {Partial<typeof host>} h */
 export const setHost = (h) => Object.assign(host, h);
 
-// GCC's <bits/stdc++.h> doesn't exist in libc++: the same name, with the standard headers a solution uses
-const STDCPP = [
+// GCC's <bits/stdc++.h> doesn't exist in libc++: the same name, with the standard headers a solution uses (not <chrono>, <random>, <regex>:
+// they cost compile time, ~0.25 s the first two, and a solution rarely has them; `#include` them to use them)
+export const STDCPP = [
   "algorithm",
   "array",
+  "bit",
   "bitset",
   "cassert",
   "cctype",
+  "cfloat",
   "climits",
   "cmath",
+  "complex",
   "cstdint",
   "cstdio",
   "cstdlib",
   "cstring",
+  "ctime",
   "deque",
   "functional",
   "iomanip",
   "iostream",
+  "iterator",
   "limits",
   "list",
   "map",
   "memory",
+  "numbers",
   "numeric",
+  "optional",
   "queue",
+  "ranges",
   "set",
   "sstream",
   "stack",
   "string",
+  "string_view",
   "tuple",
   "unordered_map",
   "unordered_set",
@@ -61,7 +71,7 @@ const LEETCODE = "#include <bits/stdc++.h>\nusing namespace std;\n";
 // -w: warnings aren't the point here; -fno-exceptions: this C++ runtime for WASI has none (libc++'s own `throw`s become aborts)
 const FLAGS = [
   "clang++",
-  "-std=c++20",
+  "-std=gnu++20",
   "-O0",
   "-w",
   "-fno-exceptions",
@@ -92,7 +102,7 @@ async function clang(/** @type {string} */ source, /** @type {string[]} */ args)
     const out = await runClang(
       [...FLAGS, ...args],
       { "vz.hpp": vz, "lc.hpp": LEETCODE, "a.cpp": source, bits: { "stdc++.h": STDCPP } },
-      { stderr, fetchProgress: () => {} },
+      { stderr },
     );
     return { prog: out?.prog instanceof Uint8Array ? out.prog : null, diag };
   } catch (e) {
@@ -109,10 +119,10 @@ const check = async (/** @type {string} */ source) => (await clang(source, ["-fs
 
 /** The first error in Clang's words, as one line: "line 10: expected ';' at end of declaration". @param {string} diag @param {number} codeLines */
 function complaint(diag, codeLines) {
-  const m = /^a\.cpp:(\d+):\d+: (?:fatal )?error: (.*)$/m.exec(diag);
+  const m = /^(a\.cpp|\S+?):(\d+):\d+: (?:fatal )?error: (.*)$/m.exec(diag);
   if (!m) return diag.trim().split("\n")[0].slice(0, 300) || "The code didn't compile.";
-  const [, l, msg] = m;
-  const where = Number(l) > codeLines ? "the input" : `line ${l}`;
+  const [, file, l, msg] = m;
+  const where = file !== "a.cpp" ? `in ${file}` : Number(l) > codeLines ? "the input" : `line ${l}`;
   const hint = /exceptions disabled/.test(msg) ? " (exceptions aren't supported: leave out try / catch / throw)" : "";
   return `${where}: ${msg}${hint}`.slice(0, 400);
 }
@@ -165,9 +175,10 @@ async function runWasm(wasm) {
     },
   };
   const module = await WebAssembly.compile(/** @type {BufferSource} */ (wasm));
-  /** @type {Record<string, Record<string, unknown>>} */ const imports = {};
+  /** @type {Record<string, Record<string, unknown>>} */ const imports = Object.create(null); // (the program names its imports: "__proto__", "then", "constructor")
   for (const i of WebAssembly.Module.imports(module))
-    (imports[i.module] ||= {})[i.name] = i.kind === "function" ? (wasi[i.name] ?? (() => 52)) : undefined; // 52: ENOSYS
+    (imports[i.module] ||= Object.create(null))[i.name] =
+      i.kind === "function" ? (Object.hasOwn(wasi, i.name) ? wasi[i.name] : () => 52) : undefined; // 52: ENOSYS
   const instance = await WebAssembly.instantiate(module, /** @type {WebAssembly.Imports} */ (imports));
   ctx.mem = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
   try {
@@ -272,7 +283,18 @@ function toSteps(log, trap) {
     steps.push(s);
   }
 
-  /** one line of the trace */
+  /** a line of stderr: a trace line (it has \001 in it: the program's own stderr may come before it on the line) or the program's output */
+  function trace(/** @type {string} */ line) {
+    const at = line.indexOf("\x01");
+    if (at < 0) return void (out += `${line}\n`);
+    out += line.slice(0, at);
+    try {
+      event(JSON.parse(line.slice(at + 1)));
+    } catch {
+      out += `${line.slice(at + 1)}\n`; // (not ours after all)
+    }
+  }
+  /** one trace event */
   function event(/** @type {any} */ e) {
     const top = stack.at(-1);
     switch (e.k) {
@@ -322,16 +344,12 @@ function toSteps(log, trap) {
     else if (fd === 2) {
       pending += text;
       for (let i; (i = pending.indexOf("\n")) >= 0;) {
-        const line = pending.slice(0, i);
+        trace(pending.slice(0, i));
         pending = pending.slice(i + 1);
-        try {
-          event(JSON.parse(line));
-        } catch {
-          out += `${line}\n`; // (stderr the program wrote itself)
-        }
       }
     }
   }
+  if (pending) out += pending; // (the program's last words, with no end of line)
   if (trap && stack.length) snap("exception", /** @type {{ line: number }} */ (stack.at(-1)).line, () => ({ exc: trap }));
   result.out = out.slice(-4000);
   return result;
@@ -403,8 +421,16 @@ async function runTree(parser, root, code, driver, mode) {
   if (d.error) return traced({ error: d.error, driver, guessed });
 
   const { prefix, helpers } = nodeTypes(root);
-  const c = await compile(`${prefix}${instrument(root, code)}\n${helpers}\n${d.main}`);
-  if ("diag" in c) return traced({ error: complaint(c.diag, lines), driver, guessed, script });
+  const whole = (/** @type {string} */ text) => `${prefix}${text}\n${helpers}\n${d.main}`;
+  const c = await compile(whole(instrument(root, code)));
+  if ("diag" in c) {
+    // does it build as written? then it is the rewrite that doesn't, and Clang's words are about code the user didn't write
+    const asWritten = await check(whole(code));
+    const error = asWritten
+      ? complaint(asWritten, lines)
+      : `This builds, but the visualizer can't trace it yet (${complaint(c.diag, lines)}). Rewrite that part, or run it without the visualizer.`;
+    return traced({ error, driver, guessed, script });
+  }
   const { log, trap } = await runWasm(c.wasm);
   return traced({ ...toSteps(log, trap), pointers: analyse(root), outline: outline(root), driver, guessed, script });
 }

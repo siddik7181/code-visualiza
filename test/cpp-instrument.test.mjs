@@ -71,9 +71,9 @@ describe("what gets a hook, and what doesn't", () => {
       /if \(int q = x\) \{ VZ_S\(18, n, cmp, q, x[^)]*\); x = q; \} else if \(n > 2\) \{ VZ_S\([^)]*\); x = 0; \} else \{ VZ_S\([^)]*\); x = 9; \}/,
     );
   });
-  test("a returned value is wrapped in its function's type: braces stay braces, an expression gets parentheses", () => {
+  test("a returned name is logged and the return left as written; a braced list gets the function's type", () => {
+    assert.match(line(22), /vz::ret\(22, v\); return v;/); // (so its implicit move and its copy elision stay)
     assert.match(line(19), /return vz::R<vector<int>>\(19, \{x, n\}\);/);
-    assert.match(line(22), /return vz::R<T>\(22, \(v\)\);/);
   });
   test("what can't or shouldn't be wrapped keeps its returns: auto, a reference, a constructor", () => {
     assert.match(line(8), /return x;/);
@@ -98,6 +98,75 @@ describe("what gets a hook, and what doesn't", () => {
   });
   test("a switch's statements are hooked, a case's value is not", () => {
     assert.match(line(15), /case 1: VZ_S\(15[^)]*\); x = 2; VZ_S\(15[^)]*\); break;/);
+  });
+});
+
+describe("each kind of return", () => {
+  const out = inst(
+    [
+      "int sum(int a) { int r = a; return r; }",
+      "int plus(int a) { return a + 1; }",
+      'const char* name() { return "x"; }',
+      "const vector<int> two() { return {1, 2}; }",
+      "void v1() { return v0(); }",
+      "decltype(auto) dt(int& a) { return (a); }",
+      "auto au(int a) { return a * 2; }",
+      "int& pick(vector<int>& v) { return v[0]; }",
+      "",
+    ].join("\n"),
+  );
+  const line = (n) => out.split("\n")[n - 1];
+  test("a name: logged before, the return as written", () => assert.match(line(1), /vz::ret\(1, r\); return r; \}/));
+  test("any other expression goes through a wrapper that needs no type (so auto and references work)", () => {
+    assert.match(line(2), /return vz::R2\(2, \(a \+ 1\)\);/);
+    assert.match(line(3), /return vz::R2\(3, \("x"\)\);/);
+    assert.match(line(7), /return vz::R2\(7, \(a \* 2\)\);/);
+    assert.match(line(8), /return vz::R2\(8, \(v\[0\]\)\);/);
+  });
+  test("a braced list is returned as the function's type, qualifiers too", () =>
+    assert.match(line(4), /return vz::R<const vector<int>>\(4, \{1, 2\}\);/));
+  test("not wrapped: in a void function (the expression is void), or where the type is decltype(auto) (a wrapper could return a reference to a temporary)", () => {
+    assert.match(line(5), /return v0\(\);/);
+    assert.doesNotMatch(line(5), /vz::R/);
+    assert.match(line(6), /return \(a\);/);
+    assert.doesNotMatch(line(6), /vz::R/);
+  });
+});
+
+describe("a static method has no fields to show", () => {
+  const out = inst(
+    "class S {\n    int ans = 0;\npublic:\n    static bool cmp(int a, int b) { return a < b; }\n    static int def(int a);\n    int get() { return ans; }\n};\nint S::def(int a) { return a; }\n",
+  );
+  const line = (n) => out.split("\n")[n - 1];
+  test("in the class, and defined outside it", () => {
+    assert.match(line(4), /VZ_S\(4, a, b\); return/);
+    assert.match(line(8), /VZ_S\(8, a\); vz::ret\(8, a\); return a;/); // (no `ans`: no `this`)
+    assert.match(line(6), /VZ_S\(6, ans\); vz::ret/); // (a method that isn't static does)
+  });
+});
+
+describe("code inside #ifdef, and a loop with nothing in it", () => {
+  test("a function in #ifdef is traced", () =>
+    assert.match(inst("#ifdef X\nint f(int a) { return a; }\n#endif\n").split("\n")[1], /VZ_F\("f"/));
+  test("an empty loop body gets a hook, so it can be stopped", () => {
+    assert.match(inst("int main() {\n    for (;;) {}\n}\n").split("\n")[1], /for \(;;\) \{ VZ_S\(2\); \}/);
+    assert.match(inst("int main() {\n    int i = 0;\n    do {} while (i == 0);\n}\n").split("\n")[2], /do \{ VZ_S\(3, i\); \} while/);
+  });
+});
+
+describe("a declaration the parser takes for a function prototype", () => {
+  const out = inst(
+    'int f(vector<int>& a) {\n    vector<int> b(a);\n    string t("x");\n    int g(int);\n    Foo h();\n    return b.size();\n}\n',
+  );
+  const line = (n) => out.split("\n")[n - 1];
+  test("`vector<int> b(a);` is a variable (a hook before it, in scope after it)", () => {
+    assert.match(line(2), /VZ_S\(2, a\); vector<int> b\(a\);/);
+    assert.match(line(3), /VZ_S\(3, a, b\); string t/);
+  });
+  test("`int g(int);` and `Foo h();` still are prototypes (no hook, no variable)", () => {
+    assert.equal(line(4), "    int g(int);");
+    assert.equal(line(5), "    Foo h();");
+    assert.match(line(6), /VZ_S\(6, a, b, t\); return/);
   });
 });
 
@@ -185,6 +254,13 @@ describe("what it reads out of the code", () => {
       g2.c.find((i) => i.t === "switch").c.map((i) => i.t),
       ["case", "default"],
     );
+  });
+
+  test("overloads share a name (the panel keys by it): what either indexes is kept", () => {
+    const a = analyse(
+      root("int f(vector<int>& a, int i) { return a[i]; }\nint f(vector<int>& a) { for (int j = 0; j < a.size(); j++) {} return 0; }"),
+    );
+    assert.deepEqual(a.f.idx.a, ["i", "j"]);
   });
 
   test("which variables index which containers, and which are stacks / queues / heaps (by their declared type)", () => {

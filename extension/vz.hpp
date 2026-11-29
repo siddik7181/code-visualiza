@@ -3,8 +3,9 @@
 // The instrumenter inserts, on the SAME line as the statement it precedes (so line numbers never move):
 //   VZ_F("fn", line, params...);   at the top of a function body: the call, and (when the scope ends) the return
 //   VZ_S(line, vars...);           before a statement: the variables in scope at that point
-//   vz::R<T>(line, expr)           around a returned value
-// Each is written as a JSON line to stderr; the program's own output stays on stdout (flushed before each event, so the two keep their order).
+//   vz::ret(line, x); / vz::R2(line, (e)) / vz::R<T>(line, {..})   a returned value: logged, the return itself left as it was written
+// Each is a JSON line on stderr, marked by \001 at its start (so the program's own stderr can't be taken for one); the program's stdout is flushed before
+// each event, so the two keep their order.
 // The real compiler works out every type: a value is shown by what it is (`dump`), never by what the instrumenter guessed.
 #pragma once
 #include <array>
@@ -18,6 +19,7 @@
 #include <map>
 #include <new>
 #include <queue>
+#include <ranges>
 #include <set>
 #include <stack>
 #include <string>
@@ -79,26 +81,53 @@ template <class A> const typename A::container_type &under(const A &a) {
 // ---- turning a value into JSON
 constexpr int MAX_ITEMS = 64, MAX_OBJECTS = 150;
 constexpr long MAX_STEPS = 1500; // a longer run stops (it also stops a loop that never ends); the same limit as the other languages
+constexpr int MAX_CELLS = 3000, MAX_STR = 80; // what one step shows in all (containers nest, so a count per container isn't a bound), and of a string
 struct Out {
-  std::string heap; // "0xaddr": {object}, ...: the live objects the step's pointers reach
-  std::set<std::uintptr_t> seen;
-  int budget = MAX_OBJECTS;
+  std::string heap; // "id": {object}, ...: the live objects the step's pointers reach
+  std::set<std::string> seen;
+  int budget = MAX_OBJECTS, cells = MAX_CELLS;
 };
-inline void str(std::string &s, const std::string &x) {
+// a JSON string; with `cap`, the first `cap` bytes (not cutting a character) and an ellipsis
+inline void str(std::string &s, std::string_view x, size_t cap = (size_t)-1) {
   s += '"';
-  for (unsigned char c : x) {
+  size_t n = x.size();
+  bool cut = n > cap;
+  if (cut) { n = cap; while (n > 0 && ((unsigned char)x[n] & 0xC0) == 0x80) n--; }
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = x[i];
     if (c == '"' || c == '\\') { s += '\\'; s += (char)c; }
     else if (c == '\n') s += "\\n";
     else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); s += b; }
     else s += (char)c;
   }
+  if (cut) s += "…";
   s += '"';
 }
-template <class X> void dump(std::string &s, Out &o, const X &v);
-// `,"@":"0xaddr"`: the object's identity, so the same vector seen through a reference in two frames is one object
-template <class X> void at(std::string &s, const X &v) {
-  char b[40]; std::snprintf(b, sizeof b, ",\"@\":\"0x%lx\"", (unsigned long)(std::uintptr_t)std::addressof(v)); s += b;
+// an integer as text (std::to_string has no 128-bit overload)
+template <class D> std::string istr(D v) {
+  if constexpr (sizeof(D) <= 8) return std::to_string(v);
+  else {
+    using U = std::make_unsigned_t<D>;
+    bool neg = v < 0;
+    U u = neg ? (U)0 - (U)v : (U)v;
+    std::string r;
+    do { r += char('0' + (int)(u % 10)); u /= 10; } while (u);
+    if (neg) r += '-';
+    return std::string(r.rbegin(), r.rend());
+  }
 }
+template <class X> void dump(std::string &s, Out &o, const X &v);
+// An object's identity: its address and its type. (An object and its first member share an address, never a type: a struct and the vector it
+// starts with, a 2D array and its first row.)
+template <class X> struct Tag { static char c; };
+template <class X> char Tag<X>::c = 0;
+template <class X> std::string idstr(const X *p) {
+  char b[64];
+  std::snprintf(b, sizeof b, "0x%lx.%lx", (unsigned long)(std::uintptr_t)p, (unsigned long)(std::uintptr_t)&Tag<std::remove_cv_t<X>>::c);
+  return b;
+}
+// `,"@":"id"`: so the same vector seen through a reference in two frames is one object
+template <class X> void at(std::string &s, const X &v) { s += ",\"@\":\"" + idstr(std::addressof(v)) + "\""; }
 template <class X, class = void> struct has_size : std::false_type {};
 template <class X> struct has_size<X, std::void_t<decltype(std::declval<const X &>().size())>> : std::true_type {};
 template <class X> size_t count(const X &v) { if constexpr (has_size<X>::value) return v.size(); else return (size_t)std::distance(std::begin(v), std::end(v)); }
@@ -111,9 +140,9 @@ struct Vis {
     first = false; str(s, name); s += ':'; dump(s, o, v);
   }
 };
-template <class X, class It> void items(std::string &s, Out &o, const char *open, const X &whole, It b, It e) {
+template <class X, class It, class End> void items(std::string &s, Out &o, const char *open, const X &whole, It b, End e) {
   s += open; int n = 0;
-  for (; b != e && n < MAX_ITEMS; ++b, ++n) {
+  for (; b != e && n < MAX_ITEMS && o.cells > 0; ++b, ++n, --o.cells) {
     if (n) s += ',';
     dump(s, o, *b);
   }
@@ -126,9 +155,9 @@ template <class X> void dump(std::string &s, Out &o, const X &v) {
   else if constexpr (std::is_integral_v<D>) {
     // a number JavaScript can't hold exactly is sent as text
     if constexpr (sizeof(D) >= 8) {
-      if (v > (D)9007199254740991LL || (std::is_signed_v<D> && v < (D)-9007199254740991LL)) { s += "{\"x\":\""; s += std::to_string(v); s += "\"}"; return; }
+      if (v > (D)9007199254740991LL || (std::is_signed_v<D> && v < (D)-9007199254740991LL)) { s += "{\"x\":\""; s += istr(v); s += "\"}"; return; }
     }
-    s += std::to_string(v);
+    s += istr(v);
   }
   else if constexpr (std::is_floating_point_v<D>) {
     if (std::isnan(v)) s += "{\"x\":\"nan\"}";
@@ -137,32 +166,35 @@ template <class X> void dump(std::string &s, Out &o, const X &v) {
   }
   else if constexpr (std::is_enum_v<D>) s += std::to_string((long long)v);
   else if constexpr (std::is_same_v<D, std::nullptr_t>) s += "null";
-  else if constexpr (std::is_same_v<D, std::string> || std::is_same_v<D, std::string_view>) str(s, std::string(v));
+  else if constexpr (std::is_same_v<D, std::string> || std::is_same_v<D, std::string_view>) str(s, std::string_view(v), MAX_STR);
   else if constexpr (std::is_pointer_v<D>) {
     using P = std::remove_cv_t<std::remove_pointer_t<D>>;
     if (v == nullptr) { s += "null"; return; }
-    auto id = (std::uintptr_t)v; char buf[32]; std::snprintf(buf, sizeof buf, "\"0x%lx\"", (unsigned long)id);
     if constexpr (std::is_class_v<P> && has_visit<P>::value) {
       if (T().live.count((void *)v)) { // a live heap object: shown once, in the step's heap
-        s += "{\"r\":"; s += buf; s += "}";
+        std::string id = idstr(v);
+        s += "{\"r\":\"" + id + "\"}";
         if (o.seen.insert(id).second && o.budget-- > 0) {
           std::string e; dump(e, o, *v);
-          o.heap += (o.heap.empty() ? "" : ","); o.heap += buf; o.heap += ':'; o.heap += e;
+          o.heap += (o.heap.empty() ? "" : ","); o.heap += "\"" + id + "\":" + e;
         }
         return;
       }
     }
-    s += "{\"p\":"; s += buf; s += "}"; // an address we don't follow (a stack object, dangling, uninitialized)
+    char buf[32]; std::snprintf(buf, sizeof buf, "0x%lx", (unsigned long)(std::uintptr_t)v);
+    s += "{\"p\":\""; s += buf; s += "\"}"; // an address we don't follow (a stack object, dangling, uninitialized, malloc'd)
   }
   else if constexpr (is_pair<D>::value) { s += "{\"pair\":["; dump(s, o, v.first); s += ','; dump(s, o, v.second); s += "]}"; }
   else if constexpr (has_visit<D>::value) { Vis vis{s, o}; vz_visit(v, vis); s += "}"; at(s, v); s += "}"; }
   else if constexpr (is_stack<D>::value) items(s, o, "{\"stack\":[", under(v), under(v).begin(), under(v).end());
   else if constexpr (is_queue<D>::value) items(s, o, "{\"queue\":[", under(v), under(v).begin(), under(v).end());
   else if constexpr (is_pq<D>::value) items(s, o, "{\"heap\":[", under(v), under(v).begin(), under(v).end());
+  else if constexpr (std::ranges::view<D> && !std::ranges::contiguous_range<D>) s += "\"<view>\""; // (iterating a lazy view runs its code, and may never end)
   else if constexpr (has_begin<D>::value && has_mapped<D>::value) {
     s += "{\"m\":["; int n = 0;
     for (auto &kv : v) {
-      if (n >= MAX_ITEMS) break;
+      if (n >= MAX_ITEMS || o.cells <= 0) break;
+      o.cells--;
       if (n++) s += ',';
       s += '['; dump(s, o, kv.first); s += ','; dump(s, o, kv.second); s += ']';
     }
@@ -179,7 +211,7 @@ inline Frame *&top() { static Frame *t = nullptr; return t; }
 inline long &steps() { static long n = 0; return n; }
 inline void emit(const std::string &s) {
   std::cout.flush(); std::fflush(stdout); // the program's output so far comes before this event
-  std::fputs(s.c_str(), stderr); std::fputc('\n', stderr);
+  std::fputc('\001', stderr); std::fputs(s.c_str(), stderr); std::fputc('\n', stderr); // (\001 marks a trace line; the program's own stderr may come before it on the line)
 }
 inline void step() { // one more step; too many stops the run
   if (++steps() > MAX_STEPS) { emit("{\"k\":\"cut\"}"); std::_Exit(3); }
@@ -217,13 +249,18 @@ template <class... Ts> void S(int line, const char *names, const Ts &...vals) {
   Out o; std::string v = vars(o, names, vals...);
   emit("{\"k\":\"S\",\"line\":" + std::to_string(line) + ",\"vars\":{" + v + "},\"heap\":{" + o.heap + "}}");
 }
-template <class X> X R(int line, X v) { // a returned value, passed through unchanged
+// A returned value: logged by reference, and nothing else (so `return x;` keeps its implicit move, and its copy elision: the instrumenter puts
+// `vz::ret(line, x);` before a `return x;` and leaves the return as written).
+template <class X> void ret(int line, const X &v) {
   Busy busy; step();
   Out o; std::string s; dump(s, o, v);
   emit("{\"k\":\"R\",\"line\":" + std::to_string(line) + ",\"v\":" + s + ",\"heap\":{" + o.heap + "}}");
   if (top()) top()->returned = true;
-  return v;
 }
+// `return f(x);` becomes `return vz::R2(line, (f(x)));`: logged, then passed on as it came (a reference stays a reference, a temporary a temporary)
+template <class X> X &&R2(int line, X &&v) { ret(line, v); return std::forward<X>(v); }
+// `return {a, b};` becomes `return vz::R<T>(line, {a, b});` (a braced list has no type of its own: T is the function's)
+template <class X> X R(int line, X v) { ret(line, v); return v; }
 // the value of the input's last expression (the call being traced)
 template <class F> void result(F &&f) {
   if constexpr (std::is_void_v<decltype(f())>) f();

@@ -609,6 +609,7 @@ describe("detectLanguage(): Python, JavaScript or C++, for code selected on a pa
     assert.equal(detectLanguage("function f(a) {\n  return a.next || null;\n}"), "javascript");
     assert.equal(detectLanguage("const a = 5; // int f(int x) {"), "javascript");
     assert.equal(detectLanguage("def f(a: list[int]) -> int:\n    return a[0]"), "python");
+    assert.equal(detectLanguage("# 1->2->3\nx = [1, 2, 3]\nprint(x)"), "python"); // (an arrow in a comment is not a member access)
   });
 });
 

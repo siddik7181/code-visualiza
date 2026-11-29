@@ -31,22 +31,23 @@ export function windowEnds(names, ints) {
 }
 
 // ---------------------------------------------------------------- Python (one Web Worker, shared; it runs off the page's thread)
-let box = null; // { worker, warm, waiting: Map(id -> settle) }
+/** @type {{ worker: Worker, warm: Record<string, boolean>, waiting: Map<string, (d: any) => void> } | null} */
+let box = null; // warm: which languages have run once (the first run of each loads its engine)
 function worker() {
   if (box) return box;
   const w = new Worker("worker.js", { type: "module" });
-  box = { worker: w, warm: false, waiting: new Map() };
+  box = { worker: w, warm: {}, waiting: new Map() };
   const b = box;
   w.onmessage = ({ data }) => {
     const done = b.waiting.get(data.id);
     b.waiting.delete(data.id);
     done?.(data);
   };
-  // the worker couldn't start (Pyodide didn't load): fail what's waiting and start fresh next time
+  // the worker couldn't start (Pyodide didn't load) or crashed (out of memory): fail what's waiting and start fresh next time
   w.onerror = (e) => {
     e.preventDefault();
     kill(b);
-    for (const done of b.waiting.values()) done({ error: "Python couldn't start. Press Run to try again." });
+    for (const done of b.waiting.values()) done({ error: "The code runner couldn't start, or ran out of memory. Press Run to try again." });
     b.waiting.clear();
   };
   return box;
@@ -58,7 +59,8 @@ function kill(b) {
 export function ask(msg) {
   const b = worker();
   const id = `${Date.now()}-${Math.random()}`;
-  const limit = b.warm ? 20000 : 60000; // the first call also downloads and starts Python (slow on phones)
+  // the first call of a language also loads its engine: Python's download (slow on phones), C++'s compiler (~100 MB: slow on the web build)
+  const limit = b.warm[msg.lang] ? 20000 : msg.lang === "cpp" ? 180000 : 60000;
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => {
       b.waiting.delete(id);
@@ -68,7 +70,7 @@ export function ask(msg) {
     b.waiting.set(id, (d) => {
       clearTimeout(t);
       if (d.error) return reject(new Error(d.error));
-      b.warm = true;
+      b.warm[msg.lang] = true;
       resolve(JSON.parse(d.json));
     });
     b.worker.postMessage({ id, ...msg });
@@ -1974,7 +1976,7 @@ export function detectLanguage(code) {
       /\b(vector|unordered_map|unordered_set|map|set|multiset|stack|queue|priority_queue|deque|pair|list|array)\s*<[\w:<>,\s*]+>/,
       /\b(int|long|double|float|bool|char|void|auto|string|size_t)\s*[*&]*\s+\**\w+\s*\([^)]*\)\s*(const\s*)?(\{|$)/m,
       /\b(public|private|protected)\s*:/,
-      /\w->\w/,
+      /\w->\w+\s*[;=,)(.[]/,
     ]);
   if (cpp > js && cpp > py) return "cpp"; // (a tie is not enough)
   return js > py ? "javascript" : "python";
@@ -3444,7 +3446,14 @@ export function mountApp(host, picker, examples) {
     syncRows();
     note.textContent = "";
     status.className = "vz-status";
-    status.textContent = lang === "cpp" ? "Compiling…" : (box && box.warm) || lang === "javascript" ? "Running…" : "Starting Python…";
+    status.textContent =
+      lang === "cpp"
+        ? box?.warm.cpp
+          ? "Compiling…"
+          : "Loading the C++ compiler…"
+        : box?.warm.python || lang === "javascript"
+          ? "Running…"
+          : "Starting Python…";
     try {
       // LeetCode test cases (pasted from the problem) become calls of the code's function, its values built into the nodes its
       // parameters are (ListNode, TreeNode) from what the tracer reads in the code
