@@ -2,6 +2,7 @@
 // usual macOS place; without one, these tests are skipped. What can't be driven: the right-click menu itself and the side panel's frame,
 // so the menu's hand-off is done the way background.js does it (storage.session) and the panel page is opened as a page.
 import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -91,6 +92,9 @@ const press = async (page, key, times = 1) => {
 
 describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at ${CHROME} (set CHROME_PATH)` }, () => {
   before(async () => {
+    // (the C++ examples need the compiler: the one thing the extension folder doesn't have until it is copied in)
+    if (!existsSync(`${EXTENSION}/vendor/clang/bundle.js`))
+      execSync("npm run vendor:clang", { cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: "ignore" });
     browser = await puppeteer.launch({ executablePath: CHROME, headless: true, pipe: true, enableExtensions: true });
     id = await browser.installExtension(EXTENSION);
   });
@@ -284,8 +288,8 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
       "Example 1:\nInput: nums = [2,7,11,15], target = 9\nOutput: [0,1]\n\nExample 2:\nInput: nums = [3,2,4], target = 6\nOutput: [2,1]",
     );
     assert.deepEqual(await page.$$eval("button.vz-case", (bs) => bs.map((b) => `${b.textContent}${b.ariaPressed === "true" ? "*" : ""}`)), [
-      "Case 1*",
-      "Case 2",
+      "Case 1 ✓*", // (every case is run: a tab says how its case came out)
+      "Case 2 ✓",
     ]);
     assert.equal(await page.$eval(".vz-note", (e) => e.textContent), "Case 1: ran Solution().twoSum([2, 7, 11, 15], 9)");
     await page.click("button.vz-case:nth-child(2)");

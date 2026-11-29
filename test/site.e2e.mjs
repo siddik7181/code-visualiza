@@ -78,4 +78,18 @@ describe("the web build in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     assert.equal(await page.$eval(".vz-status", (e) => e.textContent), "");
     await page.close();
   });
+
+  test("a C++ example is compiled by Clang (WebAssembly, fetched from the site) and replayed", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(origin);
+    await idle(page);
+    await page.select("#examples", String(EXAMPLES.findIndex((e) => e.lang === "cpp" && e.title === "Fibonacci (call tree)")));
+    await idle(page);
+    assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "cpp");
+    assert.equal(await page.$eval(".vz-status", (e) => e.textContent), "");
+    await page.keyboard.press("End");
+    assert.match(await page.$eval(".vz-out", (e) => e.textContent), /Result 5/);
+    await page.close();
+  });
 });

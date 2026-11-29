@@ -55,7 +55,8 @@ describe("the files", () => {
 });
 
 describe("the examples", () => {
-  for (const ex of EXAMPLES) {
+  // (the C++ ones are compiled, so they run in cpp.test.mjs)
+  for (const ex of EXAMPLES.filter((e) => e.lang !== "cpp")) {
     test(`${ex.lang}: ${ex.title}`, () => {
       const r = ex.lang === "javascript" ? runJs(ex.code, ex.input) : trace(ex.code, ex.input);
       assert.equal(r.error, null);
