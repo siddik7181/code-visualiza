@@ -1,26 +1,29 @@
 import js from "@eslint/js";
+import tseslint from "typescript-eslint";
 import globals from "globals";
 
-export default [
-  { ignores: ["node_modules/", "extension/vendor/", "_site/"] },
+export default tseslint.config(
+  { ignores: ["node_modules/", "extension/", "_site/"] },
   js.configs.recommended,
+  ...tseslint.configs.recommended,
   {
     languageOptions: { ecmaVersion: "latest", sourceType: "module" },
     rules: {
-      "no-unused-vars": ["error", { argsIgnorePattern: "^_", caughtErrors: "none" }],
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", caughtErrors: "none" }],
+      "@typescript-eslint/no-explicit-any": "off",
       "no-empty": ["error", { allowEmptyCatch: true }],
       eqeqeq: ["error", "always", { null: "ignore" }],
       "prefer-const": "error",
     },
   },
-  // the panel (and selection.js, which runs in the page): a browser, plus the extension APIs (chrome.*)
-  { files: ["extension/*.js"], languageOptions: { globals: { ...globals.browser, ...globals.webextensions } } },
+  // the panel (and selection.ts, which runs in the page): a browser, plus the extension APIs (chrome.*)
+  { files: ["src/*.ts"], languageOptions: { globals: { ...globals.browser, ...globals.webextensions } } },
   // the web build's entry (GitHub Pages): a browser, no extension APIs
-  { files: ["site/*.js"], languageOptions: { globals: globals.browser } },
+  { files: ["src/web.ts"], languageOptions: { globals: globals.browser } },
   // the background service worker, and the Python worker
-  { files: ["extension/background.js"], languageOptions: { globals: { ...globals.serviceworker, ...globals.webextensions } } },
-  { files: ["extension/worker.js"], languageOptions: { globals: globals.worker } },
+  { files: ["src/background.ts"], languageOptions: { globals: { ...globals.serviceworker, ...globals.webextensions } } },
+  { files: ["src/worker.ts"], languageOptions: { globals: globals.worker } },
   // tests run in Node; the e2e tests' page.evaluate() callbacks run in the panel or a page
-  { files: ["test/*.mjs"], languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.webextensions } } },
+  { files: ["test/*.ts"], languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.webextensions } } },
   { files: ["eslint.config.js"], languageOptions: { globals: globals.node } },
-];
+);

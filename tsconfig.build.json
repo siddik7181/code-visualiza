@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["chrome"],
+    "rootDir": "src",
+    "rootDirs": ["src", "extension"],
+    "outDir": "extension",
+    "declaration": true,
+    "erasableSyntaxOnly": true,
+    "strict": false,
+    "skipLibCheck": true
+  },
+  "include": ["src/*.ts"]
+}

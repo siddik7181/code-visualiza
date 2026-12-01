@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { EXAMPLES } from "../extension/examples.js";
-import { calls, chain, haveClang, lineStep, locOf, tracer, val } from "./cpp-node.mjs";
+import { calls, chain, haveClang, lineStep, locOf, tracer, val } from "./cpp-node.ts";
 
 const cpp = haveClang ? await tracer() : null;
 const run = (code, input = "") => cpp.run(code, input, "trace");

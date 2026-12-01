@@ -41,14 +41,15 @@ const isValue = (s) => {
   const end = valueEnd(s, 0);
   return end > 0 && !s.slice(end).trim();
 };
-const WORDS = {
+const JS_WORDS = { null: "null", true: "true", false: "false", None: "null", True: "true", False: "false" };
+const WORDS: Record<string, Record<string, string>> = {
   python: { null: "None", true: "True", false: "False", None: "None", True: "True", False: "False" },
-  javascript: { null: "null", true: "true", false: "false", None: "null", True: "true", False: "false" },
+  javascript: JS_WORDS,
+  json: JS_WORDS,
 };
-WORDS.json = WORDS.javascript;
 /** A value as `lang` writes it ("python", "javascript", or "json" for JSON.parse): null -> None, 'a' -> "a" in JSON. Numbers and strings
  * keep their text (a number past 2^53 stays exact). */
-export function literal(text, lang) {
+export function literal(text: string, lang: "python" | "javascript" | "json"): string {
   let out = "";
   for (let i = 0; i < text.length;) {
     const c = text[i];
@@ -110,18 +111,22 @@ const LABEL = /^(input|output|expected(?:\s+output)?|explanation|constraints|std
 const NOISE =
   /^(?:accepted|wrong answer|runtime error|time limit exceeded|memory limit exceeded|compile error|testcase|test result|source|runtime:.*|memory:.*|\d+\s*\/\s*\d+ testcases passed)$/i;
 
-/** @typedef {{ name: string | null, text: string }} Value */
-/** @typedef {{ values: Value[], expected: string | null }} Case */
+export interface Value {
+  name: string | null;
+  text: string;
+}
+export interface Case {
+  values: Value[];
+  expected: string | null;
+}
 /** LeetCode test cases in `text`: { cases }, or null when it isn't test cases (code, like fib(5)). A paste of the Testcase panel's
- * values without names is one case of all of them (they're split by the number of parameters, see calls()).
- * @param {string} text @returns {{ cases: Case[] } | null} */
-export function parseCases(text) {
+ * values without names is one case of all of them (they're split by the number of parameters, see calls()). */
+export function parseCases(text: string): { cases: Case[] } | null {
   const lines = text
     .replace(/\r\n?/g, "\n")
     .replace(/\u00a0/g, " ")
     .split("\n");
-  /** @type {(Case & { output: string | null })[]} */
-  const cases = [];
+  const cases: (Case & { output: string | null })[] = [];
   let cur = null,
     section = "input",
     pending = null; // a name on its own line (nums =): the next value is it
@@ -164,13 +169,26 @@ export function parseCases(text) {
 }
 
 // ---------------------------------------------------------------- the calls
-/** @typedef {{ name: string, kind: string | null }} Param */
-/** @typedef {{ entries: { call: string, params: Param[] }[], classes: Record<string, { init: Param[], methods: Record<string, Param[]> }> }} Signature */
-/** @typedef {{ label: string, driver: string, call: string, expected: string | null, design: boolean, fn: string }} Run */
+export interface Param {
+  name: string;
+  kind: string | null;
+}
+export interface Signature {
+  entries: { call: string; params: Param[] }[];
+  classes: Record<string, { init: Param[]; methods: Record<string, Param[]> }>;
+}
+export interface Run {
+  label: string;
+  driver: string;
+  call: string;
+  expected: string | null;
+  design: boolean;
+  fn: string;
+}
 
-const NODES = { linked: "a linked list", tree: "a binary tree", graph: "a graph" };
+const NODES: Record<string, string> = { linked: "a linked list", tree: "a binary tree", graph: "a graph" };
 // a value as the argument a parameter takes: nodes built from LeetCode's lists (a list it must be: throws with what's wrong if it isn't)
-function argument(text, kind, lang, name = "") {
+function argument(text: string, kind: string | null, lang: "python" | "javascript", name = ""): string {
   if (!kind) return literal(text, lang);
   if (!text.trim().startsWith("["))
     throw new Error(
@@ -194,17 +212,16 @@ function argument(text, kind, lang, name = "") {
  * notes }. A case is for the function its names match (or whose number of parameters divides its number of values), or for a design
  * class when its first value is a list of method names starting with the class's.
  * @param {{ cases: Case[] }} parsed @param {Signature} sig @param {"python" | "javascript"} lang */
-export function calls(parsed, sig, lang) {
+export function calls(parsed: { cases: Case[] }, sig: Signature, lang: "python" | "javascript") {
   try {
     return build(parsed, sig, lang);
   } catch (e) {
-    return { runs: [], error: e.message, notes: [] };
+    return { runs: [] as Run[], error: (e as Error).message, notes: [] as string[] };
   }
 }
-function build(parsed, sig, lang) {
-  /** @type {Run[]} */
-  const runs = [];
-  const notes = [];
+function build(parsed: { cases: Case[] }, sig: Signature, lang: "python" | "javascript") {
+  const runs: Run[] = [];
+  const notes: string[] = [];
   const js = lang === "javascript";
   const entries = sig.entries || [];
   for (const c of parsed.cases) {

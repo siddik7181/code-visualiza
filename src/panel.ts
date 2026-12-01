@@ -2,8 +2,8 @@
 import { mountApp } from "./visualizer.js";
 import { EXAMPLES } from "./examples.js";
 
-const picker = /** @type {HTMLSelectElement} */ (document.getElementById("examples"));
-const { take, now } = mountApp(document.getElementById("app"), picker, EXAMPLES);
+const picker = document.getElementById("examples") as HTMLSelectElement;
+const { take, now } = mountApp(document.getElementById("app") as HTMLElement, picker, EXAMPLES);
 
 // code sent from a page ("Explain this with Visualiza", see background.js): waiting when the panel opens, or arriving while it's open
 const receive = (p) => {

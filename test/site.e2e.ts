@@ -44,7 +44,7 @@ describe("the web build in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
       if (!file.startsWith(SITE) || !existsSync(file)) return res.writeHead(404).end();
       res.writeHead(200, { "content-type": TYPES[extname(file)] || "application/octet-stream" }).end(readFileSync(file));
     }).listen(0);
-    origin = `http://localhost:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}${BASE}`;
+    origin = `http://localhost:${/** @type {import("node:net").AddressInfo} */ server.address().port}${BASE}`;
     browser = await puppeteer.launch({ executablePath: CHROME, headless: true, pipe: true });
   });
   after(async () => {

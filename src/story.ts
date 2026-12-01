@@ -4,7 +4,22 @@
 import { condValues, evaluate, fmt, isRef, lineEffects, objOf, swapOf, variables } from "./visualizer.js";
 
 /** A sentence is a list of parts: plain text, {code} (a bit of the program), {val} (a value), {err} (an error's name). */
-/** @typedef {(string | {code?: string, val?: string, err?: string})[]} Sentence */
+export type Sentence = (string | { code?: string; val?: string; err?: string })[];
+
+interface StoryFrame {
+  i: number;
+  line: number;
+  kind: string;
+  fn?: string;
+  sentence: Sentence;
+  from?: number;
+  effects?: any;
+  loopPass?: string;
+  loopEnds?: boolean;
+  error?: any;
+  blame?: any;
+  miss?: any;
+}
 
 const shown = (name) => name !== "self" && name !== "this";
 const MAX = 40;
@@ -51,7 +66,7 @@ export function heroOf(frame, heap, info) {
   const score = new Map();
   const add = (n, x) => score.set(n, (score.get(n) || 0) + x);
   for (const a of info?.acc || []) add(a.on, a.w ? 3 : 2);
-  for (const [n, ps] of Object.entries(info?.idx || {})) add(n, ps.length);
+  for (const [n, ps] of Object.entries<any[]>(info?.idx || {})) add(n, ps.length);
   for (const n of Object.keys(info?.grid || {})) add(n, 4);
   for (const n of info?.swaps || []) add(n, 4);
   for (const n of info?.inplace || []) add(n, 1);
@@ -66,7 +81,7 @@ export function heroOf(frame, heap, info) {
  * swap / push / pop / shift / key (a dict's key) / add / remove (a set's) / whole (a structure replaced or reshaped). */
 export function changes(before, after, heapA, heapB) {
   const out = [];
-  const A = new Map(before);
+  const A = new Map<string, any>(before);
   for (const [name, v] of after) {
     if (!shown(name)) continue;
     if (!A.has(name)) {
@@ -203,12 +218,10 @@ function changeSentence(ch, heapB, reads) {
 const joinSentences = (list) => list.flatMap((s, k) => (k ? [". ", ...s] : s));
 
 // ---------------------------------------------------------------- the story
-/**
- * @param {any} result a trace from the worker
- * @param {string[]} code the program's lines
- * @returns {{ frames: any[], chapters: any[], entry: any, effects: any[], error: string | null }}
- */
-export function buildStory(result, code) {
+export function buildStory(
+  result: any,
+  code: string[],
+): { frames: StoryFrame[]; chapters: any[]; entry: any; effects: any[]; error: string | null } {
   const steps = result.steps || [];
   const effects = lineEffects(steps, result.pointers);
   const conds = result.conds || [];
@@ -261,7 +274,7 @@ export function buildStory(result, code) {
     const t = top(p);
     const after = s.stack.find((f) => f.id === t.id) || top(s);
     const text = lineText(p.line);
-    const f = { i, line: p.line, kind: "line", fn: t.fn, sentence: /** @type {Sentence} */ ([]), from: k, effects: effects[i] };
+    const f: StoryFrame = { i, line: p.line, kind: "line", fn: t.fn, sentence: [], from: k, effects: effects[i] };
     const sameCall = top(s).id === t.id;
     if (p.cond && conds[p.cond.k]) {
       f.kind = "test";

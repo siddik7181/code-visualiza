@@ -3,5 +3,5 @@
 import { mountApp } from "./visualizer.js";
 import { EXAMPLES } from "./examples.js";
 
-const picker = /** @type {HTMLSelectElement} */ (document.getElementById("examples"));
-mountApp(document.getElementById("app"), picker, EXAMPLES).take();
+const picker = document.getElementById("examples") as HTMLSelectElement;
+mountApp(document.getElementById("app") as HTMLElement, picker, EXAMPLES).take(undefined);

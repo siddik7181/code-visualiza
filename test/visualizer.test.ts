@@ -33,7 +33,7 @@ import {
   windowEnds,
 } from "../extension/visualizer.js";
 import { buildStory } from "../extension/story.js";
-import { trace } from "./python.mjs";
+import { trace } from "./python.ts";
 
 const all = (n) => [n, ...n.children.flatMap(all)];
 
@@ -335,7 +335,7 @@ describe("graphs: the adjacency list, its layout, and what other variables say a
     const r = trace(code, 'f({"A": [("B", 4), ("C", 1)], "B": [], "C": []}, "A")');
     const s = r.steps.findLast((x) => x.ev === "return");
     const frame = s.stack.at(-1);
-    const byName = new Map(frame.loc);
+    const byName = new Map<string, any>(frame.loc);
     const o = s.heap[byName.get("graph").r];
     const g = adjacency(o, s.heap, "graph");
     const labels = new Map();

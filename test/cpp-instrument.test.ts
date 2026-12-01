@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { EXAMPLES } from "../extension/examples.js";
 import { analyse, driverMain, hasMain, instrument, nodeTypes, outline, suggest } from "../extension/cpp-instrument.js";
-import { parser } from "./cpp-node.mjs";
+import { parser } from "./cpp-node.ts";
 
 const p = await parser();
 const root = (code) => p.parse(code).rootNode;

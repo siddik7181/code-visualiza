@@ -77,7 +77,7 @@ describe("C++ in the extension in Chrome", { skip: !existsSync(CHROME) && `no Ch
     const page = await openPanel();
     const code = "int add(int a, int b) {\n    return a + b;\n}";
     await page.evaluate((code) => chrome.storage.session.set({ pending: { code, at: Date.now() } }), code);
-    await page.waitForFunction(() => /** @type {HTMLTextAreaElement} */ (document.querySelector(".vz-editor")).value.startsWith("int add"));
+    await page.waitForFunction(() => (document.querySelector(".vz-editor") as HTMLTextAreaElement).value.startsWith("int add"));
     await idle(page);
     await page.keyboard.press("End");
     const v = await state(page);
