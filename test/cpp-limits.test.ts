@@ -1,7 +1,7 @@
 // C++ run for real, part two: what goes wrong (and how it is said) and the limits. See cpp.test.mjs.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { haveClang, locOf, tracer } from "./cpp-node.mjs";
+import { haveClang, locOf, tracer } from "./cpp-node.ts";
 
 const cpp = haveClang ? await tracer() : null;
 const run = (code, input = "") => cpp.run(code, input, "trace");

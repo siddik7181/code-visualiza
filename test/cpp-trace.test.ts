@@ -3,7 +3,7 @@
 // cpp.test.mjs. Skipped without node_modules/@yowasp/clang (`npm install`).
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { haveClang, lineStep, locOf, tracer, val } from "./cpp-node.mjs";
+import { haveClang, lineStep, locOf, tracer, val } from "./cpp-node.ts";
 
 const cpp = haveClang ? await tracer() : null;
 const run = (code, input = "") => cpp.run(code, input, "trace");

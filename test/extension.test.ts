@@ -5,7 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { describe, test } from "node:test";
 import { EXAMPLES } from "../extension/examples.js";
 import { run as runJs } from "../extension/tracer.js";
-import { ext, trace } from "./python.mjs";
+import { ext, trace } from "./python.ts";
 
 const manifest = JSON.parse(await readFile(ext("manifest.json"), "utf8"));
 const scripts = (await readdir(ext(""))).filter((f) => /\.(js|html)$/.test(f));

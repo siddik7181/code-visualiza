@@ -6,8 +6,8 @@ import { calls, compare, items, literal, parseCases } from "../extension/leetcod
 
 const param = (name, kind = null) => ({ name, kind });
 const TWO_SUM = { entries: [{ call: "Solution().twoSum", params: [param("nums"), param("target")] }], classes: {} };
-/** @param {string} text @param {"python" | "javascript"} [lang] */
-const drivers = (text, sig = TWO_SUM, lang = "python") => calls(parseCases(text), sig, lang).runs.map((r) => r.driver);
+const drivers = (text: string, sig = TWO_SUM, lang: "python" | "javascript" = "python") =>
+  calls(parseCases(text), sig, lang).runs.map((r) => r.driver);
 
 describe("parseCases(): the ways LeetCode shows test cases", () => {
   test("the Testcase panel: one value per line, the cases one after another", () => {

@@ -106,7 +106,7 @@ async function clang(/** @type {string} */ source, /** @type {string[]} */ args)
     );
     return { prog: out?.prog instanceof Uint8Array ? out.prog : null, diag };
   } catch (e) {
-    return { prog: null, diag: diag || String(/** @type {Error} */ (e)?.message || e) };
+    return { prog: null, diag: diag || String(/** @type {Error} */ e?.message || e) };
   }
 }
 /** Compiles `source`: a program, or the compiler's complaint. @returns {Promise<{ wasm: Uint8Array } | { diag: string }>} */
@@ -132,7 +132,7 @@ function complaint(diag, codeLines) {
  * program has (the few that matter, and "not supported" for the rest, so a program that links anything still runs).
  * @param {Uint8Array} wasm @returns {Promise<{ log: { fd: number, bytes: Uint8Array }[], trap: string | null }>} */
 async function runWasm(wasm) {
-  const ctx = { mem: /** @type {WebAssembly.Memory} */ (/** @type {unknown} */ (null)) }; // (the program's memory: known once it is instantiated, read by the host functions below)
+  const ctx = { mem: /** @type {WebAssembly.Memory} */ /** @type {unknown} */ null }; // (the program's memory: known once it is instantiated, read by the host functions below)
   /** @type {{ fd: number, bytes: Uint8Array }[]} */ const log = [];
   const view = () => new DataView(ctx.mem.buffer);
   /** @type {Record<string, (...a: any[]) => number>} */
@@ -174,18 +174,18 @@ async function runWasm(wasm) {
       throw { exit: code };
     },
   };
-  const module = await WebAssembly.compile(/** @type {BufferSource} */ (wasm));
+  const module = await WebAssembly.compile(/** @type {BufferSource} */ wasm);
   /** @type {Record<string, Record<string, unknown>>} */ const imports = Object.create(null); // (the program names its imports: "__proto__", "then", "constructor")
   for (const i of WebAssembly.Module.imports(module))
     (imports[i.module] ||= Object.create(null))[i.name] =
       i.kind === "function" ? (Object.hasOwn(wasi, i.name) ? wasi[i.name] : () => 52) : undefined; // 52: ENOSYS
-  const instance = await WebAssembly.instantiate(module, /** @type {WebAssembly.Imports} */ (imports));
-  ctx.mem = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+  const instance = await WebAssembly.instantiate(module, /** @type {WebAssembly.Imports} */ imports);
+  ctx.mem = /** @type {WebAssembly.Memory} */ instance.exports.memory;
   try {
-    /** @type {() => void} */ (instance.exports._start)();
+    (instance.exports._start as () => void)();
   } catch (e) {
     if (e && typeof e === "object" && "exit" in e) return { log, trap: null };
-    const msg = String(/** @type {Error} */ (e)?.message || e);
+    const msg = String(/** @type {Error} */ e?.message || e);
     return {
       log,
       trap: /unreachable/.test(msg)
@@ -263,19 +263,15 @@ function toSteps(log, trap) {
     return { t: "obj", cls: o.o, a: Object.entries(o.f || {}).map(([k, x]) => [k, e(x, k)]) };
   }
 
-  function snap(
-    /** @type {string} */ ev,
-    /** @type {number} */ line,
-    /** @type {(heap: Record<string, unknown>) => object} */ extra = () => ({}),
-  ) {
-    /** @type {Record<string, unknown>} */ const heap = {};
+  function snap(ev: string, line: number, extra: (heap: Record<string, unknown>) => object = () => ({})) {
+    const heap: Record<string, unknown> = {};
     const frames = stack.map((f) => ({
       fn: f.fn,
       id: f.id,
       line: f.line,
       loc: f.vars.map(([name, v]) => [name, enc(v, heap, `${f.id}:${name}`)]),
     }));
-    /** @type {Record<string, unknown>} */ const s = { ev, line, stack: frames, heap, ...extra(heap) };
+    const s: Record<string, unknown> = { ev, line, stack: frames, heap, ...extra(heap) };
     if (out.length !== shown) {
       s.out = out.slice(-2000);
       shown = out.length;
@@ -350,16 +346,27 @@ function toSteps(log, trap) {
     }
   }
   if (pending) out += pending; // (the program's last words, with no end of line)
-  if (trap && stack.length) snap("exception", /** @type {{ line: number }} */ (stack.at(-1)).line, () => ({ exc: trap }));
+  if (trap && stack.length) snap("exception", /** @type {{ line: number }} */ stack.at(-1).line, () => ({ exc: trap }));
   result.out = out.slice(-4000);
   return result;
 }
 
 // ---------------------------------------------------------------- the entry point (the same as tracer.js's run)
-/** What a run gives the panel (the record tracer.js and tracer.py give too). `error` is the whole result when nothing ran.
- * @typedef {{ steps: any[], error: string | null, truncated: boolean, result: any, out: string, conds: unknown[], pointers: Record<string, any>, outline: unknown[], driver: string, guessed: string[], script: boolean, lang: string }} Traced */
-/** @param {Partial<Traced>} over @returns {Traced} */
-const traced = (over) => ({
+export interface Traced {
+  steps: any[];
+  error: string | null;
+  truncated: boolean;
+  result: any;
+  out: string;
+  conds: unknown[];
+  pointers: Record<string, any>;
+  outline: unknown[];
+  driver: string;
+  guessed: string[];
+  script: boolean;
+  lang: string;
+}
+const traced = (over: Partial<Traced>): Traced => ({
   steps: [],
   error: null,
   truncated: false,
@@ -375,11 +382,7 @@ const traced = (over) => ({
   ...over,
 });
 
-/** @param {string} code
- * @param {string} driver the statements of main (the last an expression: the call to trace); empty: run main, or a suggested call
- * @param {string} mode "trace", "suggest" (a call to start with) or "signature" (for LeetCode test cases: not for C++ yet)
- * @returns {Promise<Traced>} */
-export async function run(code, driver = "", mode = "trace") {
+export async function run(code: string, driver = "", mode = "trace"): Promise<Traced> {
   if (mode === "signature")
     return traced({
       error:
@@ -410,12 +413,12 @@ async function runTree(parser, root, code, driver, mode) {
     return traced({ error: diag ? complaint(diag, lines) : "This C++ uses syntax the visualizer can't read yet.", driver });
   }
   const script = hasMain(root);
-  let guessed = /** @type {string[]} */ ([]);
+  let guessed = /** @type {string[]} */ [];
   if (script && driver.trim()) return traced({ error: "This code has its own main(): clear the input to run it as a script." });
   if (!script && !driver.trim()) {
     const s = suggest(root);
     if (s.why) return traced({ error: s.why });
-    ({ driver, guessed } = /** @type {{ driver: string, guessed: string[] }} */ (s));
+    ({ driver, guessed } = /** @type {{ driver: string, guessed: string[] }} */ s);
   }
   const d = script ? { main: "" } : driverMain(parser, driver);
   if (d.error) return traced({ error: d.error, driver, guessed });

@@ -13,17 +13,34 @@
 //
 // Also here, from the same tree: the code as a tree of statements (outline), which variables index which containers (analyse), the
 // body of the generated main for the input box (driverMain), and a call to start with (suggest).
-import { Parser, Language } from "./vendor/tree-sitter/web-tree-sitter.js";
+import { Parser, Language, type Node } from "./vendor/tree-sitter/web-tree-sitter.js";
 
-/** @typedef {import("./vendor/tree-sitter/web-tree-sitter.js").Node} Node */
-/** @typedef {{ t: string, l: number, e: number, c: Item[] }} Item */
-/** The record the panel reads for each function (the one tracer.js and tracer.py write; C++ fills in the first four and the stacks, queues and heaps).
- * @typedef {{ idx: Record<string, string[]>, keys: Record<string, string[]>, grid: Record<string, string[][]>, probes: unknown[], bits: string[], heaps: string[], acc: unknown[], iters: Record<string, unknown>, holds: Record<string, unknown>, stacks: string[], queues: string[], inplace: string[], swaps: string[] }} Pointers */
+export interface Item {
+  t: string;
+  l: number;
+  e: number;
+  c: Item[];
+}
+/** The record the panel reads for each function (the one tracer.js and tracer.py write; C++ fills in the first four and the stacks, queues and heaps). */
+export interface Pointers {
+  idx: Record<string, string[]>;
+  keys: Record<string, string[]>;
+  grid: Record<string, string[][]>;
+  probes: unknown[];
+  bits: string[];
+  heaps: string[];
+  acc: unknown[];
+  iters: Record<string, unknown>;
+  holds: Record<string, unknown>;
+  stacks: string[];
+  queues: string[];
+  inplace: string[];
+  swaps: string[];
+}
 
-let ready = null;
-/** The C++ parser, loaded once. `readGrammar` gives the bytes of vendor/tree-sitter/tree-sitter-cpp.wasm (a fetch in the browser, readFile in Node).
- * @param {() => Promise<Uint8Array>} readGrammar */
-export function loadParser(readGrammar) {
+let ready: Promise<Parser> | null = null;
+/** The C++ parser, loaded once. `readGrammar` gives the bytes of vendor/tree-sitter/tree-sitter-cpp.wasm (a fetch in the browser, readFile in Node). */
+export function loadParser(readGrammar: () => Promise<Uint8Array>): Promise<Parser> {
   return (ready ||= (async () => {
     await Parser.init({ locateFile: (f) => new URL(`./vendor/tree-sitter/${f}`, import.meta.url).href });
     const parser = new Parser();
@@ -35,15 +52,14 @@ export function loadParser(readGrammar) {
   }));
 }
 
-const line = (/** @type {Node} */ n) => n.startPosition.row + 1;
-const kids = (/** @type {Node} */ n) => n.namedChildren.filter((c) => c.type !== "comment");
-const field = (/** @type {Node} */ n, /** @type {string} */ f) => n.childForFieldName(f);
-const uniq = (/** @type {string[]} */ xs) => [...new Set(xs)];
+const line = (n: Node) => n.startPosition.row + 1;
+const kids = (n: Node) => n.namedChildren.filter((c) => c.type !== "comment");
+const field = (n: Node, f: string) => n.childForFieldName(f);
+const uniq = (xs: string[]) => [...new Set(xs)];
 
 // ---------------------------------------------------------------- names
-/** The variables a declarator declares: `x`, `*next`, `&nums`, `dp[3]`, `x = 1`, `[a, b]` (a structured binding). A function declarator (a prototype) declares none.
- * @param {Node | null} d @returns {string[]} */
-function declNames(d) {
+/** The variables a declarator declares: `x`, `*next`, `&nums`, `dp[3]`, `x = 1`, `[a, b]` (a structured binding). A function declarator (a prototype) declares none. */
+function declNames(d: Node | null): string[] {
   if (!d) return [];
   switch (d.type) {
     case "identifier":
@@ -216,9 +232,8 @@ export function instrument(root, code) {
     const members = info.isStatic || owner?.statics.has(info.name) ? [] : (owner?.fields ?? []);
     const globalNames = globals.filter((g) => g.at < fn.startIndex).map((g) => g.name);
     /** the names the code can see at a point: its own variables (parameters first), then the class's fields, then globals */
-    const visible = (/** @type {string[][]} */ scopes) =>
-      uniq([...scopes.flat(), ...members, ...globalNames]).filter((n) => !n.startsWith("__"));
-    const hook = (/** @type {Node} */ at, /** @type {string[][]} */ scopes) => `VZ_S(${[line(at), ...visible(scopes)].join(", ")});`;
+    const visible = (scopes: string[][]) => uniq([...scopes.flat(), ...members, ...globalNames]).filter((n) => !n.startsWith("__"));
+    const hook = (at: Node, scopes: string[][]) => `VZ_S(${[line(at), ...visible(scopes)].join(", ")});`;
 
     /** a body that is one statement gets braces to hold its hook */
     const single = (/** @type {Node} */ s, /** @type {string[][]} */ scopes) => {
@@ -354,7 +369,7 @@ const NODES = {
 export function nodeTypes(root) {
   const used = new Set(root.descendantsOfType("type_identifier").map((n) => n.text));
   const { classes } = survey(root);
-  const added = /** @type {(keyof typeof NODES)[]} */ (Object.keys(NODES)).filter((n) => used.has(n) && !classes.has(n));
+  const added = /** @type {(keyof typeof NODES)[]} */ Object.keys(NODES).filter((n) => used.has(n) && !classes.has(n));
   return { prefix: added.map((n) => NODES[n].decl).join(""), helpers: added.map((n) => NODES[n].helper).join("\n"), added };
 }
 
@@ -445,9 +460,9 @@ export function outline(root) {
 // ---------------------------------------------------------------- which variables index which containers
 /** The per-function record the panel reads (the same shape tracer.js and tracer.py write); what C++ fills in: `idx` (a[i], for (i < a.size())),
  * `keys` (m[k], m.count(k)), `grid` (g[i][j]), and by declared type the stacks, queues and heaps. @param {Node} root */
-/** Two functions with one name (overloads): what either one indexes. @param {Pointers} a @param {Pointers} b @returns {Pointers} */
-function mergeRecords(a, b) {
-  const union = (/** @type {Record<string, string[]>} */ x, /** @type {Record<string, string[]>} */ y) =>
+/** Two functions with one name (overloads): what either one indexes. */
+function mergeRecords(a: Pointers, b: Pointers): Pointers {
+  const union = (x: Record<string, string[]>, y: Record<string, string[]>) =>
     Object.fromEntries(
       [...new Set([...Object.keys(x), ...Object.keys(y)])].map((k) => [k, [...new Set([...(x[k] ?? []), ...(y[k] ?? [])])].sort()]),
     );
@@ -456,10 +471,9 @@ function mergeRecords(a, b) {
     grid[k] = [[...new Set([...(grid[k]?.[0] ?? []), ...r])].sort(), [...new Set([...(grid[k]?.[1] ?? []), ...c])].sort()];
   return { ...a, idx: union(a.idx, b.idx), keys: union(a.keys, b.keys), grid };
 }
-/** @returns {Record<string, Pointers>} */
-export function analyse(root) {
+export function analyse(root: Node): Record<string, Pointers> {
   const { fns } = survey(root);
-  /** @type {Record<string, Set<string>>} */ const kinds = { stack: new Set(), queue: new Set(), heap: new Set() };
+  const kinds: Record<string, Set<string>> = { stack: new Set(), queue: new Set(), heap: new Set() };
   /** @param {Node} n */
   (function types(n) {
     if ((n.type === "declaration" || n.type === "field_declaration" || n.type === "parameter_declaration") && field(n, "type")) {
@@ -502,13 +516,13 @@ export function analyse(root) {
         const arg = field(n, "argument"),
           ix = kids(field(n, "indices") ?? n)[0];
         if (arg?.type === "subscript_expression" && base(field(arg, "argument"))) {
-          const g = (grid[/** @type {string} */ (base(field(arg, "argument")))] ||= [new Set(), new Set()]);
+          const g = (grid[/** @type {string} */ base(field(arg, "argument"))] ||= [new Set(), new Set()]);
           const r = kids(field(arg, "indices") ?? arg)[0];
           if (r?.type === "identifier") g[0].add(r.text);
           if (ix?.type === "identifier") g[1].add(ix.text);
         } else if (base(arg) && ix && ix.type !== "number_literal") {
-          for (const v of idents(ix)) add(idx, /** @type {string} */ (base(arg)), v);
-          if (ix.type === "identifier") add(keys, /** @type {string} */ (base(arg)), ix.text);
+          for (const v of idents(ix)) add(idx, /** @type {string} */ base(arg), v);
+          if (ix.type === "identifier") add(keys, /** @type {string} */ base(arg), ix.text);
         }
       }
       if (n.type === "call_expression") {
@@ -519,7 +533,7 @@ export function analyse(root) {
           /^(count|find|at|erase|contains)$/.test(field(f, "field")?.text ?? "")
         ) {
           const a = kids(field(n, "arguments") ?? n)[0];
-          if (a?.type === "identifier") add(keys, /** @type {string} */ (base(field(f, "argument"))), a.text);
+          if (a?.type === "identifier") add(keys, /** @type {string} */ base(field(f, "argument")), a.text);
         }
       }
       // for (int i = 0; i < a.size(); i++): i walks over a
@@ -533,17 +547,16 @@ export function analyse(root) {
       }
       // int n = a.size(); n = a.size();
       if (n.type === "init_declarator" && sizeOf(field(n, "value")))
-        for (const v of declNames(n)) add(idx, /** @type {string} */ (sizeOf(field(n, "value"))), v);
+        for (const v of declNames(n)) add(idx, /** @type {string} */ sizeOf(field(n, "value")), v);
       if (n.type === "assignment_expression" && field(n, "left")?.type === "identifier" && sizeOf(field(n, "right")))
-        add(idx, /** @type {string} */ (sizeOf(field(n, "right"))), /** @type {Node} */ (field(n, "left")).text);
+        add(idx, /** @type {string} */ sizeOf(field(n, "right")), /** @type {Node} */ field(n, "left").text);
       for (const c of n.namedChildren) walk(c);
     })(fnBody);
-    const sorted = (/** @type {Record<string, Set<string>>} */ m) =>
-      Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].sort()]));
-    const rec = {
+    const sorted = (m: Record<string, Set<string>>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].sort()]));
+    const rec: Pointers = {
       idx: sorted(idx),
       keys: sorted(keys),
-      grid: Object.fromEntries(Object.entries(grid).map(([k, [r, c]]) => [k, [[...r].sort(), [...c].sort()]])),
+      grid: Object.fromEntries(Object.entries<[Set<string>, Set<string>]>(grid).map(([k, [r, c]]) => [k, [[...r].sort(), [...c].sort()]])),
       probes: [],
       bits: [],
       heaps: [...kinds.heap].sort(),
@@ -577,10 +590,10 @@ export function driverMain(parser, driver) {
     return { error: "The input isn't valid C++ (it is the body of main: statements, the last one the call to run)." };
   }
   try {
-    const stmts = kids(/** @type {Node} */ (field(/** @type {Node} */ (kids(tree.rootNode)[0]), "body")));
+    const stmts = kids(/** @type {Node} */ field(/** @type {Node} */ kids(tree.rootNode)[0], "body"));
     const last = stmts.at(-1);
     if (last?.type === "expression_statement" && kids(last)[0]) {
-      const e = /** @type {Node} */ (kids(last)[0]);
+      const e = /** @type {Node} */ kids(last)[0];
       body = `${src.slice(head.length, e.startIndex)}vz::result([&]() -> decltype(auto) { return (${e.text}); })${src.slice(e.endIndex, src.length - 2)}`;
     }
   } finally {
@@ -590,8 +603,7 @@ export function driverMain(parser, driver) {
 }
 
 // ---------------------------------------------------------------- a call to start with
-/** @type {[RegExp, string][]} */
-const BY_NAME = [
+const BY_NAME: [RegExp, string][] = [
   [/^(target)$/, "9"],
   [/^(k|K)$/, "2"],
   [/^(n|N)$/, "5"],
@@ -628,7 +640,7 @@ export function suggest(root) {
   const sol = callable.filter((f) => f.cls?.name === "Solution");
   const pick = sol[0] ?? (callable.filter((f) => !f.cls).at(-1) || callable.find((f) => f.cls));
   if (!pick) return { why: "There is no function to call." };
-  const declared = kids(/** @type {Node} */ (pick.info.paramList)).filter(
+  const declared = kids(/** @type {Node} */ pick.info.paramList).filter(
     (p) => p.type === "parameter_declaration" || p.type === "optional_parameter_declaration",
   );
   const lines = [],

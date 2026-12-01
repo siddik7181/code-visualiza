@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { WASI } from "node:wasi";
-import { haveClang, tracer } from "./cpp-node.mjs";
+import { haveClang, tracer } from "./cpp-node.ts";
 
 const cpp = haveClang ? await tracer() : null;
 

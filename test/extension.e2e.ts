@@ -56,7 +56,7 @@ async function view(page) {
 }
 /** Clicks the first `sel` element whose text starts with `start`. @param {import("puppeteer-core").Page} page */
 const clickText = (page, sel, start) =>
-  page.$$eval(sel, (es, start) => /** @type {HTMLElement} */ (es.find((e) => e.textContent.trim().startsWith(start))).click(), start);
+  page.$$eval(sel, (es, start) => /** @type {HTMLElement} */ es.find((e) => e.textContent.trim().startsWith(start)).click(), start);
 /** Runs code the way a user does: Edit code, type, Run. @param {import("puppeteer-core").Page} page */
 async function runCode(page, code, input = "") {
   if (await page.$("button.vz-edit:not([hidden])")) await page.click("button.vz-edit");
@@ -69,7 +69,7 @@ async function runCode(page, code, input = "") {
 async function paste(page, sel, text) {
   await page.evaluate(
     (sel, text) => {
-      const box = sel && /** @type {HTMLTextAreaElement} */ (document.querySelector(sel));
+      const box = sel && /** @type {HTMLTextAreaElement} */ document.querySelector(sel);
       const t = box || document.body;
       if (box) {
         box.focus();
@@ -190,9 +190,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
         },
       }),
     );
-    await page.waitForFunction(() =>
-      /** @type {HTMLTextAreaElement} */ (document.querySelector(".vz-editor")).value.startsWith("def climb"),
-    );
+    await page.waitForFunction(() => (document.querySelector(".vz-editor") as HTMLTextAreaElement).value.startsWith("def climb"));
     await idle(page);
     const v = await view(page);
     assert.deepEqual([v.picker, v.input, v.status], ["Your code", "climb(n=5)", ""]);
@@ -217,9 +215,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const page = await openPanel();
     const code = "  function twice(nums) {\n    const out = [];\n    for (const x of nums) out.push(x * 2);\n    return out;\n  }";
     await page.evaluate((code) => chrome.storage.session.set({ pending: { code, at: Date.now() } }), code);
-    await page.waitForFunction(() =>
-      /** @type {HTMLTextAreaElement} */ (document.querySelector(".vz-editor")).value.startsWith("function twice"),
-    );
+    await page.waitForFunction(() => (document.querySelector(".vz-editor") as HTMLTextAreaElement).value.startsWith("function twice"));
     await idle(page);
     assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "javascript");
     await press(page, "End");
@@ -246,7 +242,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const page = await openPanel();
     await runCode(page, "def sq(x):\n    return x * x", "sq(7)");
     const [tab] = await Promise.all([
-      new Promise((r) => browser.once("targetcreated", async (t) => r(await t.page()))),
+      new Promise<any>((r) => browser.once("targetcreated", async (t) => r(await t.page()))),
       page.click("#tab"),
     ]);
     await idle(tab);

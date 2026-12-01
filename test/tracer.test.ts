@@ -2,7 +2,7 @@
 // and the statement tree.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { trace, suggest, local, signature } from "./python.mjs";
+import { trace, suggest, local, signature } from "./python.ts";
 
 const TWO_SUM =
   "def twoSum(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i";

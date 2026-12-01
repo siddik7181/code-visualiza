@@ -7,13 +7,14 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test --test-reporter=spec test/*.test.mjs",
-    "test:e2e": "node --test --test-reporter=spec test/*.e2e.mjs",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "compile": "tsc -p tsconfig.build.json",
+    "typecheck": "npm run compile && tsc -p tsconfig.json",
+    "test": "npm run compile && node --test --test-reporter=spec test/*.test.ts",
+    "test:e2e": "npm run compile && node --test --test-reporter=spec test/*.e2e.ts",
+    "check": "npm run format:check && npm run lint && npm run typecheck && node --test --test-reporter=spec test/*.test.ts",
     "vendor:clang": "mkdir -p extension/vendor/clang && cp -R node_modules/@yowasp/clang/gen/. extension/vendor/clang/",
-    "build": "npm run vendor:clang && rm -f visualiza.zip && cd extension && zip -rq -X ../visualiza.zip . -x '*.DS_Store' 'vendor/*/README.md' 'vendor/*/*.d.mts' 'vendor/*/*.d.ts'",
-    "build:site": "npm run vendor:clang && rm -rf _site && cp -R extension _site && cd _site && rm -f manifest.json background.js selection.js panel.html panel.js && cp ../site/* .",
+    "build": "npm run compile && npm run vendor:clang && rm -f visualiza.zip && cd extension && zip -rq -X ../visualiza.zip . -x '*.DS_Store' '*.d.ts' 'web.js' 'vendor/*/README.md' 'vendor/*/*.d.mts' 'vendor/*/*.d.ts'",
+    "build:site": "npm run compile && npm run vendor:clang && rm -rf _site && cp -R extension _site && cd _site && rm -f manifest.json background.js selection.js panel.html panel.js *.d.ts && cp ../site/* .",
     "build:store": "rm -f visualiza-store-assets.zip && zip -rq visualiza-store-assets.zip store -x '*.DS_Store'"
   },
   "engines": {
@@ -28,6 +29,7 @@
     "globals": "^17.14.0",
     "prettier": "^3.9.10",
     "puppeteer-core": "^24.43.1",
-    "typescript": "^7.0.2"
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
   }
 }

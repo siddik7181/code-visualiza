@@ -20,12 +20,17 @@ const LINKS = ["next", "prev", "random", "left", "right", "neighbors", "children
 
 // ---------------------------------------------------------------- helpers the code may use without defining them (as in tracer.py)
 class ListNode {
+  val: any;
+  next: any;
   constructor(val = 0, next = null) {
     this.val = val;
     this.next = next;
   }
 }
 class TreeNode {
+  val: any;
+  left: any;
+  right: any;
   constructor(val = 0, left = null, right = null) {
     this.val = val;
     this.left = left;
@@ -33,6 +38,8 @@ class TreeNode {
   }
 }
 class Node {
+  val: any;
+  neighbors: any[];
   constructor(val = 0, neighbors = []) {
     this.val = val;
     this.neighbors = neighbors;
@@ -56,7 +63,7 @@ function tree(values) {
   return root;
 }
 /** graph({1: [2, 4], 2: [1, 3], ...}) -> the Node of the first key, with .neighbors linked */
-function graph(adj) {
+function graph(adj: Record<string, any[]>) {
   const nodes = new Map();
   const node = (k) => (nodes.has(String(k)) ? nodes.get(String(k)) : nodes.set(String(k), new Node(Number(k))).get(String(k)));
   for (const [k, vs] of Object.entries(adj)) node(k).neighbors = vs.map(node);
@@ -282,7 +289,10 @@ function instrument(src, ast, script, conds = []) {
       case "IfStatement":
         test(n.test, ctx, depth + 1, lineOf(n.start), parent?.type === "IfStatement" && parent.alternate === n ? "elif" : "if");
         body(n.consequent, ctx, depth + 1);
-        if (n.alternate) n.alternate.type === "IfStatement" ? node(n.alternate, n, ctx, depth + 1) : body(n.alternate, ctx, depth + 1);
+        if (n.alternate) {
+          if (n.alternate.type === "IfStatement") node(n.alternate, n, ctx, depth + 1);
+          else body(n.alternate, ctx, depth + 1);
+        }
         return;
       case "WhileStatement":
         test(n.test, ctx, depth + 1, lineOf(n.start), "while");
@@ -367,6 +377,7 @@ function instrument(src, ast, script, conds = []) {
 
 // ---------------------------------------------------------------- encoding the program state (the format tracer.py writes)
 class Encoder {
+  ids: Map<object, number>;
   constructor() {
     this.ids = new Map(); // object -> small stable number
   }
@@ -389,7 +400,7 @@ class Encoder {
   obj(v, heap, depth) {
     const enc = (x) => this.value(x, heap, depth);
     if (Array.isArray(v) || ArrayBuffer.isView(v)) {
-      const items = Array.from(/** @type {ArrayLike<unknown>} */ (v));
+      const items = Array.from(v as ArrayLike<unknown>);
       return { t: "list", v: items.slice(0, MAX_ITEMS).map(enc), n: items.length };
     }
     if (v instanceof Set) return { t: "set", v: [...v].slice(0, MAX_ITEMS).map(enc), n: v.size };
@@ -493,8 +504,7 @@ export function trace(code, driver = "", script = false) {
     }
     const heap = {};
     const frames = stack.map((f) => ({ fn: f.fn, id: f.id, line: f.line, loc: locals(f, heap) }));
-    /** @type {Record<string, unknown>} */
-    const s = { ev, line, stack: frames, heap, ...extra(heap) };
+    const s: Record<string, unknown> = { ev, line, stack: frames, heap, ...extra(heap) };
     if (out.length !== shownOut) {
       s.out = out.slice(-2000);
       shownOut = out.length;
@@ -502,13 +512,13 @@ export function trace(code, driver = "", script = false) {
     steps.push(s);
   };
   const frame = (id) => (id === -1 ? stack.at(-1) : stack.find((f) => f.id === id));
-  const S = (line, vars, cid) => {
+  const S = (line, vars, cid?: number) => {
     const f = stack.at(-1);
     f.line = line;
     f.vars = vars;
     snap("line", line);
     if (cid !== undefined) {
-      f.pending = /** @type {{cond: {k: number, o: unknown[][], v: boolean | null}, heap: object}} */ (steps.at(-1));
+      f.pending = steps.at(-1) as { cond: { k: number; o: unknown[][]; v: boolean | null }; heap: object };
       f.pending.cond = { k: cid, o: [], v: null };
     }
   };
@@ -756,28 +766,28 @@ function links(fn, idx, lineOf) {
           : [];
     for (const [id, init] of pairs) if (id.type === "Identifier" && itemOf(init)) popped[id.name] = itemOf(init);
   }
-  for (const [on, names] of Object.entries(idx)) for (const x of names) if (popped[x]) hold(on, popped[x]);
-  return { acc, iters, holds: Object.fromEntries(Object.entries(holds).map(([k, v]) => [k, [...v].sort()])) };
+  for (const [on, names] of Object.entries<Set<string>>(idx)) for (const x of names) if (popped[x]) hold(on, popped[x]);
+  return { acc, iters, holds: Object.fromEntries(Object.entries<Set<string>>(holds).map(([k, v]) => [k, [...v].sort()])) };
 }
 
 function analyse(ast, src) {
   const lineOf = lineIndex(src);
-  const out = {};
-  const scopes = [["<module>", { type: "Program", body: ast.body.filter((s) => !definition(s)), start: 0, end: 0 }]];
+  const out: Record<string, any> = {};
+  const scopes: [string, any][] = [["<module>", { type: "Program", body: ast.body.filter((s) => !definition(s)), start: 0, end: 0 }]];
   walk(ast, (n, p) => {
     if (FUNCTIONS.has(n.type)) scopes.push([nameOf(n, p), n]);
   });
-  const usage = {};
+  const usage: Record<string, { calls: Record<string, Set<string>>; inplace: Set<string>; swaps: Set<string> }> = {};
   for (const [scope, fn] of scopes) {
-    const idx = {},
-      keys = {},
-      grid = {},
+    const idx: Record<string, Set<string>> = {},
+      keys: Record<string, Set<string>> = {},
+      grid: Record<string, [Set<string>, Set<string>]> = {},
       probes = [],
-      calls = {},
-      derived = {};
-    const bits = new Set(),
-      inplace = new Set(),
-      swaps = new Set();
+      calls: Record<string, Set<string>> = {},
+      derived: Record<string, Set<string>> = {};
+    const bits = new Set<string>(),
+      inplace = new Set<string>(),
+      swaps = new Set<string>();
     const add = (m, k, v) => (m[k] ||= new Set()).add(v);
     walk(fn, (n) => {
       if (n.type === "MemberExpression" && n.computed) {
@@ -903,7 +913,7 @@ function analyse(ast, src) {
       if (n !== fn && scope === "<module>" && FUNCTIONS.has(n.type)) return false; // (the top level's own statements only)
     });
     for (const v of Object.values(idx)) for (const x of [...v]) (derived[x] || []).forEach((y) => v.add(y));
-    const sorted = (m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].sort()]));
+    const sorted = (m: Record<string, Set<string>>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].sort()]));
     out[scope] = {
       idx: sorted(idx),
       keys: sorted(keys),
@@ -1019,8 +1029,7 @@ function outline(ast, src) {
 }
 
 // ---------------------------------------------------------------- a starting call (for code that only defines functions)
-/** @type {[RegExp, string][]} */
-const DEFAULTS = [
+const DEFAULTS: [RegExp, string][] = [
   [
     /^(nums|arr|array|a|b|values|vals|heights|height|prices|weights|piles|stones|cost|costs|ratings|temperatures|data|xs|seq)$/,
     "[5, 2, 8, 1, 9, 3]",
@@ -1096,7 +1105,7 @@ function kindOf(fn, name) {
   if (attrs.has("neighbors")) return "graph";
   if (attrs.has("left") || attrs.has("right") || attrs.has("val")) return attrs.has("next") ? "linked" : "tree";
   if (attrs.has("next")) return "linked";
-  if ([...attrs].some((a) => STR_METHODS.has(a))) return "str";
+  if ([...attrs].some((a) => STR_METHODS.has(a as string))) return "str";
   if (seen.has("grid")) return "grid";
   if (seen.has("pairs")) return "pairs";
   if (seen.has("int") && !seen.has("index") && !attrs.has("length")) return "int";
@@ -1262,7 +1271,7 @@ export function isScript(code) {
 }
 
 /** The whole run, as the panel gets it (the same fields as tracer.py's run()). An empty input runs a script, or a suggested call. */
-export function run(code, driver = "", mode = "trace") {
+export function run(code: string, driver = "", mode = "trace"): any {
   if (mode === "suggest") return suggest(code);
   if (mode === "signature") return signature(code);
   let script = false,
