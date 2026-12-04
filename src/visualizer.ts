@@ -1898,20 +1898,6 @@ class CallTreeView {
       return { n, b, path, cr };
     });
   }
-  // lights the calls under call `id` (null: none): the ones a piece of the timeline holds
-  light(id) {
-    const under = new Set();
-    const walk = (n) => {
-      under.add(n);
-      n.children.forEach(walk);
-    };
-    const root = this.items.find((x) => x.n.id === id)?.n;
-    if (root) walk(root);
-    for (const { n, b, path } of this.items) {
-      b.classList.toggle("lit", under.has(n));
-      path?.classList.toggle("lit", under.has(n) && n !== root);
-    }
-  }
   /** The button of call `id`. */
   nodeOf(id) {
     return this.items.find((x) => x.n.id === id)?.b || null;
@@ -2080,7 +2066,6 @@ export function resultText({ v, heap }) {
 
 /** A piece of a sentence (see story.js): plain text, code, a value (accent) or an error (red). */
 export type Part = string | { code: string } | { val: string } | { err: string };
-export type Chapter = { label: string; hint?: string; error?: boolean; at: number; end: number };
 /** What the player shows now, for the page around it (React renders it): the caption, where the run is, the code line, the output. */
 export interface PlayerView {
   frames: number;
@@ -2088,7 +2073,6 @@ export interface PlayerView {
   playing: boolean;
   speed: number;
   recursive: boolean;
-  chapters: Chapter[];
   line: number | null;
   err: boolean;
   cause: { line: number; name: string; value: string } | null;
@@ -2108,7 +2092,6 @@ export const EMPTY_VIEW: PlayerView = {
   playing: false,
   speed: 1,
   recursive: false,
-  chapters: [],
   line: null,
   err: false,
   cause: null,
@@ -2359,7 +2342,6 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       ...base,
       frames: fs.length,
       at: fk,
-      chapters: story.chapters,
       line: f.line || null,
       err: f.kind === "error",
       cause: f.kind === "error" ? f.cause || null : null,
@@ -3303,11 +3285,6 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     layout();
     return true;
   }
-  // a chapter of the timeline is hovered: a call's chapter lights its calls in the tree (null: hover ended)
-  function lightChapter(k: number | null) {
-    const c = k === null ? null : story.chapters[k];
-    calls.light(c && c.label.startsWith("Call") ? frameAt(steps(), story.frames[c.at].i) : null);
-  }
   function destroy() {
     stop();
     resized.disconnect();
@@ -3333,7 +3310,6 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     setSpeed,
     jumpToLine,
     key,
-    lightChapter,
     destroy,
   };
 }

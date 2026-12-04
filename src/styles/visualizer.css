@@ -882,7 +882,7 @@
     line-height: 1.2;
     text-align: center;
     cursor: pointer;
-    /* (state changes between steps animate; hover and .lit, below, draw with outline, which is not animated) */
+    /* (state changes between steps animate; hover, below, draws with outline, which is not animated) */
     transition:
       opacity var(--vz-dur, 320ms),
       visibility var(--vz-dur, 320ms),
@@ -941,9 +941,8 @@
     background: var(--color-kumo-fill);
     opacity: 1;
   }
-  /* hovering a call, or its piece of the timeline (.lit): its calls. An outline over the border, so it shows at once */
-  .vz-cnode:hover:not(.bad),
-  .vz-cnode.lit {
+  /* hovering a call. An outline over the border, so it shows at once */
+  .vz-cnode:hover:not(.bad) {
     outline: 1.5px solid var(--color-kumo-brand);
     outline-offset: -1.5px;
   }
@@ -969,9 +968,6 @@
   .vz-ctree .vz-link.live {
     stroke: var(--color-kumo-brand);
     stroke-width: 2.2;
-  }
-  .vz-ctree .vz-link.lit {
-    stroke: var(--color-kumo-brand);
   }
 
   /* ---------------------------------------------------------------- the code tree */
