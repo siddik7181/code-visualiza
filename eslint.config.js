@@ -17,7 +17,7 @@ export default tseslint.config(
     },
   },
   // the panel (and selection.ts, which runs in the page): a browser, plus the extension APIs (chrome.*)
-  { files: ["src/*.ts", "src/ui/*.tsx"], languageOptions: { globals: { ...globals.browser, ...globals.webextensions } } },
+  { files: ["src/*.ts", "src/ui/*.ts", "src/ui/*.tsx"], languageOptions: { globals: { ...globals.browser, ...globals.webextensions } } },
   // the web build's entry (GitHub Pages): a browser, no extension APIs
   { files: ["src/ui/web.tsx"], languageOptions: { globals: globals.browser } },
   // the background service worker, and the Python worker

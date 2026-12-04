@@ -7,5 +7,5 @@
     "types": ["chrome", "node"],
     "jsx": "react-jsx"
   },
-  "include": ["src/*.ts", "src/ui/*.tsx", "test/*.ts"]
+  "include": ["src/*.ts", "src/ui/*.ts", "src/ui/*.tsx", "test/*.ts"]
 }

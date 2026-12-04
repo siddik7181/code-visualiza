@@ -12,14 +12,18 @@ import {
   CaretLeftIcon,
   CaretRightIcon,
   DotsThreeIcon,
+  MonitorIcon,
+  MoonIcon,
   PauseIcon,
   PlayIcon,
+  SunIcon,
   WarningCircleIcon,
   WarningIcon,
   type Icon,
 } from "@phosphor-icons/react";
 import { compare } from "../leetcode.js";
 import { resultText, toJSON, type Part, type Player, type PlayerView } from "../visualizer.js";
+import { setTheme, useTheme, type Theme } from "./theme.js";
 
 const SPEEDS = [0.5, 1, 2, 4];
 
@@ -418,3 +422,38 @@ export const EditedBadge = () => (
     Edited · Ctrl+Enter runs it
   </Badge>
 );
+
+// ---------------------------------------------------------------- theme
+const THEMES: { value: Theme; label: string; icon: Icon }[] = [
+  { value: "system", label: "System", icon: MonitorIcon },
+  { value: "light", label: "Light", icon: SunIcon },
+  { value: "dark", label: "Dark", icon: MoonIcon },
+];
+/** Light, dark, or the system's: the button shows the mode shown now, its tooltip and the menu the pick. */
+export function ThemeMenu() {
+  const { theme, mode } = useTheme();
+  const Shown = mode === "dark" ? MoonIcon : SunIcon;
+  const label = `Theme: ${THEMES.find((t) => t.value === theme).label}`;
+  return (
+    <DropdownMenu>
+      <Tooltip
+        content={label}
+        render={
+          <DropdownMenu.Trigger
+            render={<Button id="vz-theme" variant="ghost" shape="square" aria-label={label} icon={<Shown size={16} weight="bold" />} />}
+          />
+        }
+      />
+      <DropdownMenu.Content align="end">
+        <DropdownMenu.RadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
+          {THEMES.map(({ value, label, icon: I }) => (
+            <DropdownMenu.RadioItem key={value} value={value} closeOnClick className={`vz-theme-${value}`} icon={<I size={16} />}>
+              {label}
+              <DropdownMenu.RadioItemIndicator />
+            </DropdownMenu.RadioItem>
+          ))}
+        </DropdownMenu.RadioGroup>
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  );
+}

@@ -173,7 +173,7 @@ The bundled libraries (`extension/vendor/`) are left out of formatting, linting 
 
 The page uses [Kumo](https://kumo-ui.com), Cloudflare's design system: its components (Button, Select, Tabs, DropdownMenu, Tooltip,
 InputArea, Badge, Banner, Loader, Text) and its semantic colour tokens only (`bg-kumo-base`, `text-kumo-subtle`, `ring-kumo-line`, ...),
-which switch between light and dark by themselves. It follows [Kumo's design rules](https://kumo-ui.com/skill.md): 14px content text
+which switch between light and dark by themselves (the system's, or the one picked in the header's theme menu, remembered on the device). It follows [Kumo's design rules](https://kumo-ui.com/skill.md): 14px content text
 (headings 16px; 13px monospace), sentence-case headings, no letter-spacing, no bold (semibold for headings, medium for emphasis), rings
 instead of borders next to shadows, no colour transitions on hover, and inline code at 0.9em. The few 12px labels the pictures' fixed
 geometry needs (index numbers under cells, pointer names) are marked `kumo-exception` in `src/styles/visualizer.css`.
