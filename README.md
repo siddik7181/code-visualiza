@@ -51,7 +51,7 @@ JavaScript work without it, and a C++ run says what is missing.
   out of scope between a loop's passes stays, greyed). Nothing jumps from one step to the next: the variables and each picture keep the
   most room they've needed, and the sentence the most the last few steps needed. Many variables wrap to a few rows, then the row scrolls
   (keeping the ones the line changed in view); a long value is cut short, its tooltip has it whole. When the code recurses, the call tree
-  takes what it needs, up to about half the column, and the data the rest; the divider between them sets the tree's height (remembered,
+  takes what it needs, up to about half the column (most of it when the calls hold only numbers, as `fib(n)`'s do), and the data the rest; the divider between them sets the tree's height (remembered,
   double-click to reset). The pictures scroll in their own box (and a picture too big for it in its own), never the page, and each scrolls
   by itself to keep what the line touched in view. A key held down (or the timeline dragged) steps without animating, so the pictures
   keep up.

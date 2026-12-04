@@ -192,7 +192,8 @@
     scroll-behavior: smooth;
   }
   /* The call tree with the data under it. The column is a size container (cqh is its height), so it never scrolls itself: the caption
-     keeps its place, the tree is as tall as it needs up to a share of the column, and the data gets the rest. When the column is short
+     keeps its place, the tree is as tall as it needs up to half the column (most of it when the calls hold only numbers: data-light),
+     and the data gets the rest. When the column is short
      the tree gives way first (down to a few rows; it scrolls, keeping the current call in view). The divider under the tree sets its
      height instead (--vz-tree-h, remembered), and still gives way to the data on a short column. */
   .vz-right {
@@ -200,8 +201,15 @@
   }
   .vz-right[data-split="true"] > .vz-pane {
     flex: 0 1 auto;
-    max-height: clamp(160px, 45cqh, 560px);
+    max-height: clamp(160px, 50cqh, 600px);
     min-height: min(104px, 30cqh);
+  }
+  /* (a run whose calls hold only numbers, fib(n): the tree is the picture, the data under it is a line) */
+  .vz-right[data-split="true"][data-light] > .vz-pane {
+    max-height: clamp(160px, 72cqh, 900px);
+  }
+  .vz-right[data-split="true"][data-light] > .vz-stage {
+    min-height: min(72px, 20cqh);
   }
   .vz-right[data-split="true"][data-tree-h] > .vz-pane {
     height: var(--vz-tree-h);
