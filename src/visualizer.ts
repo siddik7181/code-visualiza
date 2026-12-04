@@ -1995,8 +1995,17 @@ class CodeTreeView {
       it.b.lastChild.textContent = k ? `×${k}` : "";
     }
     for (const it of this.items) it.b.classList.toggle("cur", it === cur);
-    cur?.b.scrollIntoView({ block: "nearest" });
+    if (cur) keepRowInView(cur.b);
   }
+}
+/** Scrolls the code tree's box (only it: not the column or the page) the least that shows `row`. Nothing while the box is hidden. */
+export function keepRowInView(row: HTMLElement) {
+  const box = row.closest(".vz-otree")?.parentElement;
+  if (!box) return;
+  const r = row.getBoundingClientRect(),
+    b = box.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop -= b.top - r.top;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
 }
 
 // ---------------------------------------------------------------- the player
@@ -2078,7 +2087,6 @@ export interface PlayerView {
   at: number;
   playing: boolean;
   speed: number;
-  tab: "data" | "outline";
   recursive: boolean;
   chapters: Chapter[];
   line: number | null;
@@ -2099,7 +2107,6 @@ export const EMPTY_VIEW: PlayerView = {
   at: 0,
   playing: false,
   speed: 1,
-  tab: "data",
   recursive: false,
   chapters: [],
   line: null,
@@ -2128,7 +2135,7 @@ export interface PlayerEls {
   /** the call tree's pane, and the box in it the tree goes in */
   treePane: HTMLElement;
   calls: HTMLElement;
-  /** the code tree's pane */
+  /** the code tree's box (the page shows it in place of the code, when asked) */
   outline: HTMLElement;
 }
 export interface PlayerHooks {
@@ -2150,8 +2157,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   let i = 0, // its step
     playing = false,
     speed = 1,
-    timer = null,
-    tab: "data" | "outline" = "data";
+    timer = null;
   let hint: string | null = null,
     callSum = "",
     epoch = 0;
@@ -2168,7 +2174,6 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   const codeTree = new CodeTreeView((line) => jumpToLine(line));
   els.calls.replaceChildren(calls.el);
   els.outline.replaceChildren(codeTree.el);
-  const panes = { data: stage, outline: els.outline };
   // hovering (or focusing) a variable lights everywhere it's drawn in its call: its chip, pointers, the cells they point at
   const linkScope = (t) => {
     const fr = t.closest(".vz-frame");
@@ -2240,12 +2245,10 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     e.preventDefault();
     return true;
   }
-  function show(k: "data" | "outline") {
-    tab = k;
-    for (const [name, pane] of Object.entries(panes)) pane.hidden = name !== k;
-    treePane.hidden = !(k === "data" && recursive);
-    right.dataset.split = String(!treePane.hidden);
-    varBar.hidden = k !== "data";
+  // the call tree shows over the data while the code recurses
+  function layout() {
+    treePane.hidden = !recursive;
+    right.dataset.split = String(recursive);
     if (story.frames.length) draw(false);
     else emit();
   }
@@ -2335,14 +2338,12 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       prev = fk > 0 ? all[fs[fk - 1].i] : undefined;
     const err = f.kind === "error";
     drawStack(s, prev, animate);
-    if (tab === "data" && recursive) calls.update(i, s, pendingAll(s), err);
-    else if (tab === "outline") {
-      const counts = new Map();
-      for (const g of fs.slice(0, fk + 1)) if (g.line && g.kind !== "call") counts.set(g.line, (counts.get(g.line) || 0) + 1);
-      codeTree.update(f.line || s.line, counts);
-    }
+    if (recursive) calls.update(i, s, pendingAll(s), err);
+    const counts = new Map();
+    for (const g of fs.slice(0, fk + 1)) if (g.line && g.kind !== "call") counts.set(g.line, (counts.get(g.line) || 0) + 1);
+    codeTree.update(f.line || s.line, counts);
     holdRoom();
-    if (tab === "data") keepInView();
+    keepInView();
     emit();
   }
   // What the page shows around the pictures, for the frame shown.
@@ -2351,7 +2352,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       f = fs[fk],
       all = steps(),
       s = all[i];
-    const base = { ...EMPTY_VIEW, playing, speed, tab, recursive, callSum, hint, epoch };
+    const base = { ...EMPTY_VIEW, playing, speed, recursive, callSum, hint, epoch };
     if (!result || !f || !s) return base;
     const out = [...all.slice(0, i + 1)].reverse().find((x) => x.out)?.out;
     return {
@@ -3291,7 +3292,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       stage.replaceChildren();
       varBar.replaceChildren();
       recursive = false; // (no call tree over nothing: the last run's pane goes)
-      show(tab);
+      layout();
       return false;
     }
     story = buildStory(r, code);
@@ -3299,7 +3300,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     fk = 0;
     i = story.frames[0]?.i ?? 0;
     recursive = r.steps.some((st) => new Set(st.stack.map((f) => f.fn)).size < st.stack.length);
-    show(tab);
+    layout();
     return true;
   }
   // a chapter of the timeline is hovered: a call's chapter lights its calls in the tree (null: hover ended)
@@ -3316,7 +3317,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     right.removeEventListener("focusout", linkOff);
     listeners.clear();
   }
-  show("data");
+  layout();
   return {
     subscribe(l: () => void) {
       listeners.add(l);
@@ -3330,7 +3331,6 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     toggle,
     stop,
     setSpeed,
-    show,
     jumpToLine,
     key,
     lightChapter,
