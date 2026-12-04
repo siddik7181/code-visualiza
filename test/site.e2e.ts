@@ -93,4 +93,31 @@ describe("the web build in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     assert.match(await page.$eval(".vz-out", (e) => e.textContent), /Result 5/);
     await page.close();
   });
+
+  test("the theme menu picks light or dark, remembered after a reload; System follows the system's", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+    await page.goto(origin);
+    await idle(page);
+    const mode = () => page.evaluate(() => document.documentElement.dataset.mode);
+    const choose = async (theme: string) => {
+      await page.click("#vz-theme");
+      await page.waitForSelector(`.vz-theme-${theme}`, { visible: true });
+      await page.click(`.vz-theme-${theme}`);
+      await page.waitForSelector(`.vz-theme-${theme}`, { hidden: true }); // (picking closes the menu)
+    };
+    assert.equal(await mode(), "light");
+    await choose("dark");
+    assert.equal(await mode(), "dark");
+    assert.equal(await page.$eval("#vz-theme", (e) => e.ariaLabel), "Theme: Dark");
+    await page.reload();
+    await idle(page);
+    assert.equal(await mode(), "dark");
+    await choose("system"); // (forgets the pick, so the other tests get the system's)
+    assert.equal(await mode(), "light");
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+    await page.waitForFunction(() => document.documentElement.dataset.mode === "dark");
+    await page.close();
+  });
 });

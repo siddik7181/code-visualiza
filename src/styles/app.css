@@ -7,6 +7,10 @@
 @import "./visualizer.css";
 
 @layer base {
+  /* until the page's script sets data-mode (light, dark or the system's: theme.ts), the system's, so a dark system gets no white flash */
+  :root:not([data-mode]) {
+    color-scheme: light dark;
+  }
   html,
   body {
     height: 100%;

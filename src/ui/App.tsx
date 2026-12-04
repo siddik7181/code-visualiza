@@ -26,7 +26,7 @@ import {
   type Player,
   type PlayerView,
 } from "../visualizer.js";
-import { Caption, CodeEditor, Controls, EditedBadge, IconButton, InlineCode, Output } from "./parts.js";
+import { Caption, CodeEditor, Controls, EditedBadge, IconButton, InlineCode, Output, ThemeMenu } from "./parts.js";
 
 export type Example = { group: string; title: string; code: string; input: string; lang: string };
 export interface AppApi {
@@ -430,6 +430,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
               </Select.Group>
             ))}
           </Select>
+          <ThemeMenu />
           {onOpenTab && (
             <IconButton id="tab" label="Open in a tab" tip="Open in a tab (more room)" icon={ArrowSquareOutIcon} onClick={onOpenTab} />
           )}
