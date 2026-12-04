@@ -134,15 +134,25 @@
     box-shadow: 0 0 0 1px var(--color-kumo-hairline);
     scroll-behavior: smooth;
   }
-  /* the call tree with the data under it */
+  /* the call tree with the data under it: the tree gets the larger share of the column (it's a size container, so cqh is its height),
+     and can be dragged taller or shorter */
+  .vz-right {
+    container-type: size;
+  }
   .vz-right[data-split="true"] > .vz-pane {
     flex: none;
-    height: clamp(200px, 42vh, 440px);
+    height: clamp(200px, 55cqh, 600px);
     min-height: 140px;
     resize: vertical;
   }
   .vz-right[data-split="true"] > .vz-stage {
-    min-height: 200px;
+    min-height: 160px;
+  }
+  /* the variables close the column's top (its border is theirs) */
+  .vz-now > .vz-varbar {
+    margin-top: 0;
+    padding-bottom: 0;
+    border-bottom: 0;
   }
 
   /* ---------------------------------------------------------------- the timeline */
@@ -218,7 +228,7 @@
     .vz-right[data-split="true"] > .vz-pane {
       height: 30vh;
     }
-    /* the buttons on one row, the timeline under them */
+    /* the buttons and the count on one row, the timeline under them */
     .vz-time {
       order: 1;
       flex-basis: 100%;

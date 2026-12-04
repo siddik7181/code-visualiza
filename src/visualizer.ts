@@ -2120,7 +2120,8 @@ export interface PlayerEls {
   root: HTMLElement;
   /** the column the pictures are in (scrolls on a narrow screen); data-split is set on it while the call tree shows over the data */
   right: HTMLElement;
-  /** the caption over the pictures, which stays at the top of the column (scrolling a picture into view leaves room for it) */
+  /** the top of the column that stays put over the pictures (the caption, the picture switch, the variables): scrolling a picture into
+   * view leaves room for it */
   caption?: HTMLElement | null;
   stage: HTMLElement;
   varBar: HTMLElement;

@@ -264,7 +264,7 @@ function Verdict({ result, picked }: { result: any; picked: Picked }) {
 }
 /** What the program printed so far, and at the last step the result (or the error, or that it was cut off). */
 export function Output({ view, result, picked }: { view: PlayerView; result: any; picked: Picked }) {
-  if (!view.frames || !result) return <div className="vz-out" />;
+  if (!view.frames || !result) return <div className="vz-out hidden" />;
   return (
     <div className="vz-out grid gap-2">
       {view.printed && (
@@ -362,9 +362,11 @@ const Item = ({ label, keys, onClick }: { label: string; keys: string; onClick: 
     <DropdownMenu.Shortcut>{keys}</DropdownMenu.Shortcut>
   </DropdownMenu.Item>
 );
-/** Back, play, next, the timeline, where the run is, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
+/** Back, play, next, where the run is, the timeline, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
 export function Controls({ player, view }: { player: Player | null; view: PlayerView }) {
   const none = !view.frames;
+  // as wide as this run's longest count, so the timeline doesn't shift as the count grows
+  const digits = String(view.frames || 0).length;
   return (
     <footer className="vz-controls flex items-center gap-1.5 border-t border-kumo-line bg-kumo-base px-4 py-2 max-[860px]:flex-wrap">
       <IconButton label="Back (←)" icon={CaretLeftIcon} disabled={none} onClick={() => player?.goFrame(view.at - 1)} />
@@ -375,16 +377,20 @@ export function Controls({ player, view }: { player: Player | null; view: Player
         onClick={() => player?.toggle()}
       />
       <IconButton label="Next (→)" icon={CaretRightIcon} disabled={none} onClick={() => player?.goFrame(view.at + 1)} />
-      <Timeline player={player} view={view} />
-      <span className="vz-count min-w-16 text-center font-mono text-sm text-kumo-subtle tabular-nums max-[860px]:ml-auto">
+      <span
+        className="vz-count mx-1.5 shrink-0 font-mono text-sm text-kumo-subtle tabular-nums empty:hidden"
+        style={{ minWidth: `${digits * 2 + 3}ch` }}
+      >
         {view.frames ? `${view.at + 1} / ${view.frames}` : ""}
       </span>
+      <Timeline player={player} view={view} />
       <DropdownMenu>
         <DropdownMenu.Trigger
           render={
             <Button
               variant="ghost"
               shape="square"
+              className="max-[860px]:ml-auto"
               aria-label="More: jumps and speed"
               disabled={none}
               icon={<DotsThreeIcon size={16} weight="bold" />}
