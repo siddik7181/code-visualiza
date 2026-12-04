@@ -6,6 +6,7 @@ visualiza.zip
 visualiza-store-assets.zip
 _site/
 extension/*.js
+extension/highlight/
 extension/*.d.ts
 extension/vendor/clang/*
 !extension/vendor/clang/README.md

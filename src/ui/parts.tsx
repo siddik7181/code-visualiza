@@ -1,6 +1,6 @@
 // The pieces of the page around the pictures: the code editor, the caption, the output, the timeline and the controls. Kumo components and
 // tokens throughout (see https://kumo-ui.com); the pictures themselves are drawn by the player (visualizer.ts) in boxes these leave empty.
-import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -79,11 +79,29 @@ export type CodeMarks = {
   /** the frame shown: the line that ran is scrolled into view at each step */
   at: number;
 };
-/** The code, always editable: the editor lies over the source column of the lines, which show under it what the run does (the line that
+type Highlight = typeof import("./highlight.ts");
+let highlight: Promise<Highlight> | null = null;
+/** The colouring of `lang`'s code, once its grammar is in (null until then, or if it fails: the code shows plain). It's built apart
+ * (highlight.ts), so it's loaded from next to this file. */
+function useHighlight(lang: string): Highlight | null {
+  const [ready, setReady] = useState<{ lang: string; h: Highlight } | null>(null);
+  useEffect(() => {
+    let live = true;
+    highlight ??= import(new URL("./highlight/highlight.js", import.meta.url).href) as Promise<Highlight>;
+    highlight.then(async (h) => (await h.load(lang)) && live && setReady({ lang, h })).catch(() => {}); // (no colours: the code still shows)
+    return () => {
+      live = false;
+    };
+  }, [lang]);
+  return ready?.lang === lang ? ready.h : null;
+}
+
+/** The code, always editable: the editor lies over the source column of the lines, which show its text (in colour) and under it what the run does (the line that
  * just ran; for an error, the line that failed and the one that set it up). Both scroll together; the gutter (line numbers) takes clicks:
  * the next time that line runs. */
 export function CodeEditor({
   value,
+  lang,
   onChange,
   onKeyDown,
   onPaste,
@@ -94,6 +112,7 @@ export function CodeEditor({
   hidden,
 }: {
   value: string;
+  lang: string;
   onChange: (v: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
@@ -106,6 +125,8 @@ export function CodeEditor({
   const wrapRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => value.split("\n"), [value]);
+  const h = useHighlight(lang);
+  const colours = useMemo(() => h?.tokens(value, lang) ?? null, [h, value, lang]);
   // the editor as big as its text (or the box): it doesn't scroll itself, the box scrolls it with the lines under it
   const fit = useCallback(() => {
     const wrap = wrapRef.current,
@@ -156,7 +177,15 @@ export function CodeEditor({
               <span className="vz-ln" title="Go to the next time this line runs">
                 {ln}
               </span>
-              <span className="vz-src">{line || " "}</span>
+              <span className="vz-src">
+                {colours?.[n]?.length
+                  ? colours[n].map((t, k) => (
+                      <span key={k} style={{ "--vz-light": t.light, "--vz-dark": t.dark } as React.CSSProperties}>
+                        {t.text}
+                      </span>
+                    ))
+                  : line || " "}
+              </span>
               {why && <span className="vz-tag">{why}</span>}
             </div>
           );

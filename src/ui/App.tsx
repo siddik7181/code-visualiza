@@ -528,6 +528,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
             <CodeEditor
               hidden={showTree}
               value={code}
+              lang={lang}
               onChange={editCode}
               onKeyDown={editKeys}
               onPaste={pasteCode}

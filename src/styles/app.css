@@ -53,8 +53,15 @@
     padding: 6px 0;
     font: var(--text-sm) / 1.6 var(--font-mono);
   }
+  /* the text shows here, in its colours (Shiki's, see highlight.ts); the editor over it shows only its caret and selection */
   .vz-code .vz-src {
-    color: transparent; /* (the editor over it shows the text) */
+    color: var(--text-color-kumo-default);
+  }
+  .vz-src > span {
+    color: var(--vz-light);
+  }
+  [data-mode="dark"] .vz-src > span {
+    color: var(--vz-dark);
   }
   .vz-line {
     display: flex;
@@ -99,7 +106,7 @@
     z-index: 1;
     padding: 6px 10px 6px 0;
     background: transparent;
-    color: var(--text-color-kumo-default);
+    color: transparent;
     caret-color: var(--text-color-kumo-default);
     resize: none;
     outline: none;
