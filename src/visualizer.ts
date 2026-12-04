@@ -2010,17 +2010,21 @@ class CallTreeView {
     }
     if (curEl) this.keepInView(curEl);
   }
-  /** Scrolls the tree's pane (the box that scrolls, not the tree's own wrapper) so all of the current call shows, with some room around
-   * it: nothing when it already does, else the call comes to the middle (so its caller and its calls show too). */
+  /** Scrolls the tree's pane (the box that scrolls, not the tree's own wrapper) the least that shows all of the current call with room
+   * around it (some of the row under it: its calls come next), so the way down from the first call stays in view as long as it can and
+   * the tree moves as little as it can from one step to the next. */
   keepInView(node: HTMLElement) {
     const pane = (this.el.closest(".vz-pane") as HTMLElement | null) || this.el.parentElement;
     if (!pane?.clientHeight) return; // (hidden)
     const p = pane.getBoundingClientRect(),
-      r = node.getBoundingClientRect(),
-      pad = 12;
-    const shows = r.left >= p.left + pad && r.right <= p.right - pad && r.top >= p.top + pad && r.bottom <= p.bottom - pad;
-    if (shows) return;
-    pane.scrollBy({ left: (r.left + r.right) / 2 - (p.left + p.right) / 2, top: (r.top + r.bottom) / 2 - (p.top + p.bottom) / 2 });
+      r = node.getBoundingClientRect();
+    const by = (lo: number, hi: number, from: number, to: number, room: number) => {
+      room = Math.min(room, Math.max(0, (to - from - (hi - lo)) / 2));
+      return lo < from + room ? lo - (from + room) : hi > to - room ? hi - (to - room) : 0;
+    };
+    const left = by(r.left, r.right, p.left, p.right, 24),
+      top = by(r.top, r.bottom, p.top, p.bottom, 40);
+    if (left || top) pane.scrollBy({ left, top });
   }
 }
 
@@ -3408,6 +3412,11 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     fk = 0;
     i = story.frames[0]?.i ?? 0;
     recursive = r.steps.some((st) => new Set(st.stack.map((f) => f.fn)).size < st.stack.length);
+    // (no structure in any call at any step: the call tree can take most of the column)
+    right.toggleAttribute(
+      "data-light",
+      recursive && !r.steps.some((st) => st.stack.some((f) => variables(f, st.heap).some(([, v]) => kindOf(v, st.heap) !== "scalar"))),
+    );
     layout();
     return true;
   }
