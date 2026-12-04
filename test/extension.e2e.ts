@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { fill, lang, pick, picked } from "./ui.ts";
 import { EXAMPLES } from "../extension/examples.js";
 import { selectedText } from "../extension/selection.js";
 
@@ -48,10 +49,10 @@ async function view(page) {
     caption: await text(".vz-caption"),
     status: await text(".vz-status"),
     out: await text(".vz-out"),
-    picker: await page.$eval("select#examples", (e) => e.selectedOptions[0]?.textContent),
+    picker: await picked(page, "examples"),
     code: await page.$eval("textarea.vz-editor", (e) => e.value),
     input: await page.$eval("textarea.vz-input", (e) => e.value),
-    tab: await page.$$eval("button.vz-tab", (bs) => bs.find((b) => b.ariaPressed === "true")?.textContent),
+    tab: await page.$$eval("[role=tab].vz-tab", (bs) => bs.find((b) => b.getAttribute("aria-selected") === "true")?.textContent),
   };
 }
 /** Clicks the first `sel` element whose text starts with `start`. @param {import("puppeteer-core").Page} page */
@@ -59,9 +60,8 @@ const clickText = (page, sel, start) =>
   page.$$eval(sel, (es, start) => /** @type {HTMLElement} */ es.find((e) => e.textContent.trim().startsWith(start)).click(), start);
 /** Runs code the way a user does: Edit code, type, Run. @param {import("puppeteer-core").Page} page */
 async function runCode(page, code, input = "") {
-  if (await page.$("button.vz-edit:not([hidden])")) await page.click("button.vz-edit");
-  await page.$eval("textarea.vz-editor", (e, v) => (e.value = v), code);
-  await page.$eval("textarea.vz-input", (e, v) => (e.value = v), input);
+  await fill(page, "textarea.vz-editor", code);
+  await fill(page, "textarea.vz-input", input);
   await page.click(".vz-run");
   await idle(page);
 }
@@ -113,7 +113,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const page = await openPanel();
     const v = await view(page);
     assert.deepEqual([v.picker, v.input, v.count, v.status], ["Fibonacci (call tree)", "fib(5)", "1 / 45", ""]);
-    assert.deepEqual(await page.$$eval("button.vz-tab", (bs) => bs.map((b) => b.textContent)), ["Data", "Code tree"]);
+    assert.deepEqual(await page.$$eval("[role=tab].vz-tab", (bs) => bs.map((b) => b.textContent)), ["Data", "Code tree"]);
     assert.equal(v.tab, "Data");
     assert.equal(await page.$eval("div.vz-calls", (e) => e.hidden), false); // recursion: its call tree is part of the data
     await press(page, "End");
@@ -125,7 +125,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const page = await openPanel();
     for (const [n, ex] of EXAMPLES.entries()) {
       await t.test(ex.title, async () => {
-        await page.select("#examples", String(n));
+        await pick(page, "examples", String(n));
         await idle(page);
         const v = await view(page);
         assert.deepEqual([v.code, v.status], [ex.code, ""]);
@@ -171,7 +171,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
 
   test("a click on a statement in the code tree, or on a line, goes to the next time it runs", async () => {
     const page = await openPanel();
-    await clickText(page, "button.vz-tab", "Code tree");
+    await clickText(page, "[role=tab].vz-tab", "Code tree");
     await clickText(page, "button.vz-onode", "returnreturn n"); // (its kind tag, then its line)
     const at = (await view(page)).step;
     assert.equal(await page.$eval(".vz-line.cur .vz-src", (e) => e.textContent.trim()), "return n");
@@ -217,7 +217,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     await page.evaluate((code) => chrome.storage.session.set({ pending: { code, at: Date.now() } }), code);
     await page.waitForFunction(() => (document.querySelector(".vz-editor") as HTMLTextAreaElement).value.startsWith("function twice"));
     await idle(page);
-    assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "javascript");
+    assert.equal(await lang(page), "javascript");
     await press(page, "End");
     const v = await view(page);
     assert.deepEqual([v.input, v.status], ["twice([5, 2, 8, 1, 9, 3])", ""]);
@@ -227,9 +227,9 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
 
   test("a JavaScript example is shown the JavaScript way: its language, a Map, null", async () => {
     const page = await openPanel();
-    await page.select("#examples", String(EXAMPLES.findIndex((e) => e.title === "Two Sum (Map)")));
+    await pick(page, "examples", String(EXAMPLES.findIndex((e) => e.title === "Two Sum (Map)")));
     await idle(page);
-    assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "javascript");
+    assert.equal(await lang(page), "javascript");
     await press(page, "ArrowRight", 8);
     assert.match(await page.$eval(".vz-structs", (e) => e.textContent), /seen\s*Map/);
     await runCode(page, "function f() {\n  let x = null;\n  return x;\n}", "f()");
@@ -283,12 +283,17 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
       "textarea.vz-input",
       "Example 1:\nInput: nums = [2,7,11,15], target = 9\nOutput: [0,1]\n\nExample 2:\nInput: nums = [3,2,4], target = 6\nOutput: [2,1]",
     );
-    assert.deepEqual(await page.$$eval("button.vz-case", (bs) => bs.map((b) => `${b.textContent}${b.ariaPressed === "true" ? "*" : ""}`)), [
-      "Case 1 ✓*", // (every case is run: a tab says how its case came out)
-      "Case 2 ✓",
-    ]);
+    assert.deepEqual(
+      await page.$$eval("[role=tab].vz-case", (bs) =>
+        bs.map((b) => `${b.textContent}${b.getAttribute("aria-selected") === "true" ? "*" : ""}`),
+      ),
+      [
+        "Case 1 ✓*", // (every case is run: a tab says how its case came out)
+        "Case 2 ✓",
+      ],
+    );
     assert.equal(await page.$eval(".vz-note", (e) => e.textContent), "Case 1: ran Solution().twoSum([2, 7, 11, 15], 9)");
-    await page.click("button.vz-case:nth-child(2)");
+    await (await page.$$("[role=tab].vz-case"))[1].click(); // (a real click, like a user's)
     await idle(page);
     await press(page, "End");
     assert.match((await view(page)).out, /Result \[1, 2\] · expected \[2,1\] ✓ same items, in another order/);
@@ -302,7 +307,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
       null,
       "/**\n * @param {ListNode} head\n */\nvar reverseList = function(head) {\n  let prev = null;\n  while (head) [head.next, prev, head] = [prev, head, head.next];\n  return prev;\n};",
     );
-    assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "javascript");
+    assert.equal(await lang(page), "javascript");
     await paste(page, null, "head =\n[1,2,3]");
     await press(page, "End");
     assert.match((await view(page)).out, /Result ListNode \[3,2,1\]/);
@@ -344,7 +349,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
 
   test("hovering a chip highlights its pointer and the cell it points at", async () => {
     const page = await openPanel();
-    await page.select("#examples", String(EXAMPLES.findIndex((e) => e.title === "Binary search")));
+    await pick(page, "examples", String(EXAMPLES.findIndex((e) => e.title === "Binary search")));
     await idle(page);
     await press(page, "ArrowRight", 5);
     // hover a chip that's also drawn as a pointer

@@ -4,7 +4,8 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "rootDir": ".",
-    "types": ["chrome", "node"]
+    "types": ["chrome", "node"],
+    "jsx": "react-jsx"
   },
-  "include": ["src/*.ts", "test/*.ts"]
+  "include": ["src/*.ts", "src/ui/*.tsx", "test/*.ts"]
 }

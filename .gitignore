@@ -11,3 +11,4 @@ extension/vendor/clang/*
 !extension/vendor/clang/README.md
 !extension/vendor/clang/bundle.d.ts
 !extension/vendor/clang/LICENSE-*.txt
+extension/style.css

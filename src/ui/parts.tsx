@@ -1,0 +1,420 @@
+// The pieces of the page around the pictures: the code editor, the caption, the output, the timeline and the controls. Kumo components and
+// tokens throughout (see https://kumo-ui.com); the pictures themselves are drawn by the player (visualizer.ts) in boxes these leave empty.
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { Badge } from "@cloudflare/kumo/components/badge";
+import { Banner } from "@cloudflare/kumo/components/banner";
+import { Button } from "@cloudflare/kumo/components/button";
+import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { Text } from "@cloudflare/kumo/components/text";
+import { Tooltip } from "@cloudflare/kumo/components/tooltip";
+import { cn } from "@cloudflare/kumo/utils";
+import {
+  CaretLeftIcon,
+  CaretRightIcon,
+  DotsThreeIcon,
+  PauseIcon,
+  PlayIcon,
+  WarningCircleIcon,
+  WarningIcon,
+  type Icon,
+} from "@phosphor-icons/react";
+import { compare } from "../leetcode.js";
+import { resultText, toJSON, type Part, type Player, type PlayerView } from "../visualizer.js";
+
+const SPEEDS = [0.5, 1, 2, 4];
+
+/** Monospace inside a sentence: a little smaller than the text around it (Kumo: inline-monospace-size). */
+export const InlineCode = ({ children }: { children: ReactNode }) => (
+  <code className="rounded-sm bg-kumo-tint px-1 font-mono text-[0.9em]">{children}</code>
+);
+
+/** An icon-only button with its name in a tooltip (and as its accessible name). */
+export function IconButton({
+  label,
+  tip = label,
+  icon,
+  onClick,
+  disabled,
+  id,
+}: {
+  label: string;
+  tip?: string;
+  icon: Icon;
+  onClick: () => void;
+  disabled?: boolean;
+  id?: string;
+}) {
+  const I = icon;
+  return (
+    <Tooltip
+      content={tip}
+      render={
+        <Button
+          id={id}
+          variant="ghost"
+          shape="square"
+          aria-label={label}
+          disabled={disabled}
+          onClick={onClick}
+          icon={<I size={16} weight="bold" />}
+        />
+      }
+    />
+  );
+}
+
+// ---------------------------------------------------------------- code
+export type CodeMarks = {
+  /** the run's marks belong to the code shown (it wasn't edited since) */
+  fresh: boolean;
+  line: number | null;
+  err: boolean;
+  cause: { line: number; name: string; value: string } | null;
+  /** the frame shown: the line that ran is scrolled into view at each step */
+  at: number;
+};
+/** The code, always editable: the editor lies over the source column of the lines, which show under it what the run does (the line that
+ * just ran; for an error, the line that failed and the one that set it up). Both scroll together; the gutter (line numbers) takes clicks:
+ * the next time that line runs. */
+export function CodeEditor({
+  value,
+  onChange,
+  onKeyDown,
+  onPaste,
+  editorRef,
+  marks,
+  hoverLine,
+  onLineClick,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
+  editorRef: React.RefObject<HTMLTextAreaElement>;
+  marks: CodeMarks;
+  hoverLine: number | null;
+  onLineClick: (line: number) => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const codeRef = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => value.split("\n"), [value]);
+  // the editor as big as its text (or the box): it doesn't scroll itself, the box scrolls it with the lines under it
+  const fit = useCallback(() => {
+    const wrap = wrapRef.current,
+      editor = editorRef.current;
+    if (!wrap || !editor) return;
+    const gutter = (codeRef.current?.querySelector(".vz-src") as HTMLElement | null)?.offsetLeft;
+    if (gutter) wrap.style.setProperty("--vz-gutter", `${gutter}px`);
+    editor.style.height = editor.style.width = "0";
+    editor.style.height = `${Math.max(editor.scrollHeight, wrap.clientHeight)}px`;
+    editor.style.width = `${Math.max(editor.scrollWidth, wrap.clientWidth - (gutter || 0))}px`;
+  }, [editorRef]);
+  useLayoutEffect(fit, [value, fit]);
+  useEffect(() => {
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrapRef.current);
+    return () => ro.disconnect();
+  }, [fit]);
+  // the line that ran stays in view (not while the code is being typed in)
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    const row = marks.fresh && marks.line ? (codeRef.current?.children[marks.line - 1] as HTMLElement | undefined) : undefined;
+    if (!row || !wrap || document.activeElement === editorRef.current) return;
+    const top = row.offsetTop,
+      bottom = top + row.offsetHeight;
+    if (top < wrap.scrollTop || bottom > wrap.scrollTop + wrap.clientHeight) wrap.scrollTop = top - wrap.clientHeight / 2;
+  }, [marks.fresh, marks.line, marks.at, editorRef]);
+  return (
+    <div
+      ref={wrapRef}
+      className={cn(
+        "vz-codewrap relative min-h-0 flex-1 overflow-auto rounded-lg bg-kumo-control ring ring-kumo-line max-[860px]:flex-[0_1_auto]",
+        "focus-within:ring-[1.5px] focus-within:ring-kumo-focus/50",
+        !marks.fresh && "stale",
+      )}
+    >
+      <div ref={codeRef} className="vz-code">
+        {lines.map((line, n) => {
+          const ln = n + 1;
+          const at = marks.fresh && ln === marks.line;
+          const why = marks.fresh && marks.cause && ln === marks.cause.line ? `← ${marks.cause.name} became ${marks.cause.value} here` : "";
+          return (
+            <div
+              key={n}
+              className={cn("vz-line", at && !marks.err && "cur", at && marks.err && "bad", hoverLine === ln && "paused-at")}
+              onClick={() => onLineClick(ln)}
+            >
+              <span className="vz-ln" title="Go to the next time this line runs">
+                {ln}
+              </span>
+              <span className="vz-src">{line || " "}</span>
+              {why && <span className="vz-tag">{why}</span>}
+            </div>
+          );
+        })}
+      </div>
+      <textarea
+        ref={editorRef}
+        className="vz-editor"
+        spellCheck={false}
+        autoCapitalize="off"
+        aria-label="Code"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- caption
+/** A sentence (see story.js): code, values (accent) and errors (red). */
+export const Say = ({ parts }: { parts: Part[] }) => (
+  <>
+    {parts.map((p, k) =>
+      typeof p === "string" ? (
+        p
+      ) : "code" in p ? (
+        <InlineCode key={k}>{p.code}</InlineCode>
+      ) : "val" in p ? (
+        <b key={k} className="font-mono text-[0.9em] font-medium text-kumo-link">
+          {p.val}
+        </b>
+      ) : (
+        <b key={k} className="font-medium text-kumo-danger">
+          {p.err}
+        </b>
+      ),
+    )}
+  </>
+);
+/** Where the run is, one sentence for the line that just ran, and (for some lines) notes under it. It keeps the most room it has needed,
+ * so the pictures under it don't move from one step to the next (until the next run, or another width). */
+export const Caption = forwardRef(function Caption({ view }: { view: PlayerView }, ref: Ref<HTMLDivElement>) {
+  const own = useRef<HTMLDivElement>(null);
+  const room = useRef(0);
+  useLayoutEffect(() => {
+    room.current = 0;
+    if (own.current) own.current.style.minHeight = "";
+  }, [view.epoch]);
+  useLayoutEffect(() => {
+    const el = own.current;
+    if (!el || !view.frames) return;
+    const need = el.offsetHeight;
+    if (need > room.current) {
+      room.current = need;
+      el.style.minHeight = `${need}px`;
+    }
+  });
+  const setRefs = (el: HTMLDivElement) => {
+    own.current = el;
+    if (typeof ref === "function") ref(el);
+    else if (ref) ref.current = el;
+  };
+  return (
+    <div ref={setRefs} className="vz-caption grid content-start gap-1" aria-live="polite">
+      {view.frames ? (
+        <>
+          <Text variant="secondary" truncate>
+            <span className="vz-where">{view.where || " "}</span>
+          </Text>
+          <Text variant="heading" as="h2">
+            <span className="vz-say">
+              <Say parts={view.sentence} />
+            </span>
+          </Text>
+          {view.details.map((d, k) => (
+            <Text key={k} variant="secondary">
+              <span className="vz-detail">
+                <Say parts={d} />
+              </span>
+            </Text>
+          ))}
+        </>
+      ) : view.hint ? (
+        <Text variant="secondary">
+          <span className="vz-hint">{view.hint}</span>
+        </Text>
+      ) : null}
+    </div>
+  );
+});
+
+// ---------------------------------------------------------------- output
+type Picked = { label?: string; call: string; expected?: string; design?: boolean } | null;
+/** LeetCode's expected answer for the case that ran, and whether the result is it (✓, ✗). */
+function Verdict({ result, picked }: { result: any; picked: Picked }) {
+  if (!picked?.expected) return null;
+  if (picked.design) return <span className="vz-exp text-kumo-subtle"> · expected, call by call: {picked.expected}</span>;
+  const got = toJSON(result.result.v, result.result.heap);
+  const how = got === undefined ? null : compare(got, picked.expected);
+  const mark = { same: "✓", order: "✓ same items, in another order", different: "✗" }[how];
+  return (
+    <>
+      <span className="vz-exp text-kumo-subtle"> · expected </span>
+      <b className="font-medium">{picked.expected}</b>
+      {mark && <span className={cn("vz-verdict", how, how === "different" ? "text-kumo-danger" : "text-kumo-success")}> {mark}</span>}
+    </>
+  );
+}
+/** What the program printed so far, and at the last step the result (or the error, or that it was cut off). */
+export function Output({ view, result, picked }: { view: PlayerView; result: any; picked: Picked }) {
+  if (!view.frames || !result) return <div className="vz-out" />;
+  return (
+    <div className="vz-out grid gap-2">
+      {view.printed && (
+        <div className="grid gap-1">
+          <Text variant="secondary">
+            <span className="vz-label">Printed</span>
+          </Text>
+          <pre className="vz-print max-h-32 overflow-auto rounded-lg bg-kumo-base px-3 py-2 font-mono text-sm ring ring-kumo-hairline">
+            {view.printed}
+          </pre>
+        </div>
+      )}
+      {view.last && result.result && (
+        <div className="vz-result rounded-lg bg-kumo-success-tint px-3 py-2 font-mono text-sm text-kumo-default ring ring-kumo-success/40">
+          <span className="text-kumo-subtle">Result </span>
+          <b className="font-medium">{resultText(result.result)}</b>
+          <Verdict result={result} picked={picked} />
+        </div>
+      )}
+      {view.last && result.error && (
+        <Banner variant="error" icon={<WarningCircleIcon weight="fill" />} className="vz-error">
+          {result.error}
+        </Banner>
+      )}
+      {view.last && result.truncated && (
+        <Banner variant="alert" icon={<WarningIcon weight="fill" />} className="vz-error">
+          Stopped after 1,500 steps. Try a smaller input to see the whole run.
+        </Banner>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- timeline and controls
+/** The run as a bar cut into its chapters (the passes of the outer loop, a recursion's calls; an error is a red piece at the end): a click
+ * or a drag goes there. A piece's label shortens to its number when it's narrow. */
+function Timeline({ player, view }: { player: Player | null; view: PlayerView }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [widths, setWidths] = useState<number[]>([]);
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (el) setWidths([...el.children].map((c) => (c as HTMLElement).clientWidth));
+  }, []);
+  useLayoutEffect(measure, [view.chapters, measure]);
+  useEffect(() => {
+    const ro = new ResizeObserver(measure);
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, [measure]);
+  const seek = (e: React.PointerEvent) => {
+    const r = ref.current.getBoundingClientRect();
+    if (r.width && view.frames) player?.goFrame(Math.floor(((e.clientX - r.left) / r.width) * view.frames));
+  };
+  return (
+    <div
+      ref={ref}
+      className="vz-time"
+      role="slider"
+      aria-label="Where in the run"
+      aria-valuemin={1}
+      aria-valuemax={view.frames}
+      aria-valuenow={view.at + 1}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        seek(e);
+      }}
+      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && seek(e)}
+    >
+      {view.chapters.map((c, k) => {
+        const on = view.at >= c.at && view.at < c.end;
+        const done = view.at >= c.end ? 1 : view.at < c.at ? 0 : (view.at - c.at + 1) / (c.end - c.at);
+        const w = widths[k] ?? 0;
+        const full = c.label.startsWith("Call") && c.hint ? c.hint : c.label;
+        const short = c.label.match(/\d+$/)?.[0] || (c.error ? "!" : "");
+        return (
+          <span
+            key={k}
+            className={cn("vz-seg", c.error && "error", on && "on")}
+            style={{ flexGrow: c.end - c.at }}
+            title={c.hint ? `${c.label} · ${c.hint}` : c.label}
+            onPointerEnter={() => player?.lightChapter(k)}
+            onPointerLeave={() => player?.lightChapter(null)}
+          >
+            <i style={{ width: `${done * 100}%` }} />
+            <span>{w >= full.length * 8 + 12 ? full : w >= 20 ? short : ""}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+const Item = ({ label, keys, onClick }: { label: string; keys: string; onClick: () => void }) => (
+  <DropdownMenu.Item onClick={onClick}>
+    {label}
+    <DropdownMenu.Shortcut>{keys}</DropdownMenu.Shortcut>
+  </DropdownMenu.Item>
+);
+/** Back, play, next, the timeline, where the run is, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
+export function Controls({ player, view }: { player: Player | null; view: PlayerView }) {
+  const none = !view.frames;
+  return (
+    <footer className="vz-controls flex items-center gap-1.5 border-t border-kumo-line bg-kumo-base px-4 py-2 max-[860px]:flex-wrap">
+      <IconButton label="Back (←)" icon={CaretLeftIcon} disabled={none} onClick={() => player?.goFrame(view.at - 1)} />
+      <IconButton
+        label="Play / pause (space)"
+        icon={view.playing ? PauseIcon : PlayIcon}
+        disabled={none}
+        onClick={() => player?.toggle()}
+      />
+      <IconButton label="Next (→)" icon={CaretRightIcon} disabled={none} onClick={() => player?.goFrame(view.at + 1)} />
+      <Timeline player={player} view={view} />
+      <span className="vz-count min-w-16 text-center font-mono text-sm text-kumo-subtle tabular-nums max-[860px]:ml-auto">
+        {view.frames ? `${view.at + 1} / ${view.frames}` : ""}
+      </span>
+      <DropdownMenu>
+        <DropdownMenu.Trigger
+          render={
+            <Button
+              variant="ghost"
+              shape="square"
+              aria-label="More: jumps and speed"
+              disabled={none}
+              icon={<DotsThreeIcon size={16} weight="bold" />}
+            />
+          }
+        />
+        <DropdownMenu.Content>
+          <Item label="First step" keys="Home" onClick={() => player?.goFrame(0)} />
+          <Item label="Last step" keys="End" onClick={() => player?.goFrame(view.frames - 1)} />
+          <Item label="Step over the calls" keys="⇧→" onClick={() => player?.jump("over")} />
+          <Item label="Back over the calls" keys="⇧←" onClick={() => player?.jump("back")} />
+          <Item label="Step out of this call" keys="⇧↑" onClick={() => player?.jump("out")} />
+          <Item label="Next loop pass" keys="⇧↓" onClick={() => player?.jump("pass")} />
+          <DropdownMenu.Separator />
+          <DropdownMenu.Group>
+            <DropdownMenu.Label>Speed</DropdownMenu.Label>
+            <DropdownMenu.RadioGroup value={String(view.speed)} onValueChange={(v) => player?.setSpeed(Number(v))}>
+              {SPEEDS.map((s) => (
+                <DropdownMenu.RadioItem key={s} value={String(s)} closeOnClick={false}>
+                  {s}×
+                  <DropdownMenu.RadioItemIndicator />
+                </DropdownMenu.RadioItem>
+              ))}
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Group>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+    </footer>
+  );
+}
+
+/** The code was edited since the run that's shown (its lines no longer match). */
+export const EditedBadge = () => (
+  <Badge variant="warning" className="vz-edited">
+    Edited · Ctrl+Enter runs it
+  </Badge>
+);

@@ -3,10 +3,9 @@
 // tree of calls, the code's own statement tree, and the line that just ran. Nothing is generated: every picture is the real state of the
 // program at that step, and every caption is computed from the difference between two steps.
 
-import { calls as testCalls, compare, parseCases } from "./leetcode.js";
+import { compare } from "./leetcode.js";
 import { buildStory } from "./story.js";
 
-const SPEEDS = [0.5, 1, 2, 4];
 const STEP_MS = 900; // time per step at 1x
 const CELL = 46; // array cell width + gap, px (matches .vz-cell in style.css)
 const RANGE_PAIRS = [
@@ -52,6 +51,8 @@ function worker() {
   };
   return box;
 }
+/** whether a language's engine has started (its first run loads it) */
+export const isWarm = (lang: string) => !!box?.warm[lang];
 function kill(b) {
   b.worker.terminate();
   if (box === b) box = null;
@@ -522,7 +523,7 @@ const flash = (e, cls = "chg") => {
 const fit = (e, text) => {
   e.classList.toggle("long", text.length > 3 && text.length <= 6);
   e.classList.toggle("xlong", text.length > 6);
-  e.title = text.length > 6 ? text : "";
+  e.title = text.length > 3 ? text : "";
 };
 
 // A row of cells: lists, tuples, deques and indexed strings. Index pointers slide under the cells.
@@ -1465,7 +1466,7 @@ class NodesView {
 }
 
 // ---------------------------------------------------------------- the call tree (who called whom, and what came back)
-const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+export const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 // An exact key for an argument (fmt shortens long lists), or null when it can't be told exactly (a list cut short by the tracer). Objects
 // that aren't containers (nodes, a class's instance) are the same argument only when they are the same object.
 function argKey(v, heap, depth = 0) {
@@ -2061,15 +2062,86 @@ export function caseStatus(rn, r) {
   return { mark: "✗", cls: "bad", detail: `got ${JSON.stringify(got)}, expected ${rn.expected}` };
 }
 
-export function mountApp(
-  host: HTMLElement,
-  picker: HTMLSelectElement,
-  examples: { group: string; title: string; code: string; input: string }[],
-) {
+// the result; a linked list or tree as LeetCode writes it (ListNode [5,4,3,2,1]), not just its first node
+export function resultText({ v, heap }) {
+  const o = objOf(v, heap);
+  const j = o && isNode(o) ? toJSON(v, heap) : undefined;
+  return j === undefined ? fmt(v, heap) : `${o.cls} ${JSON.stringify(j)}`;
+}
+
+/** A piece of a sentence (see story.js): plain text, code, a value (accent) or an error (red). */
+export type Part = string | { code: string } | { val: string } | { err: string };
+export type Chapter = { label: string; hint?: string; error?: boolean; at: number; end: number };
+/** What the player shows now, for the page around it (React renders it): the caption, where the run is, the code line, the output. */
+export interface PlayerView {
+  frames: number;
+  at: number;
+  playing: boolean;
+  speed: number;
+  tab: "data" | "outline";
+  recursive: boolean;
+  chapters: Chapter[];
+  line: number | null;
+  err: boolean;
+  cause: { line: number; name: string; value: string } | null;
+  where: string;
+  sentence: Part[];
+  details: Part[][];
+  printed: string | null;
+  last: boolean;
+  callSum: string;
+  hint: string | null;
+  /** bumps when the boxes' kept room is let go (a new run, another width): the page lets its own boxes' room go too */
+  epoch: number;
+}
+export const EMPTY_VIEW: PlayerView = {
+  frames: 0,
+  at: 0,
+  playing: false,
+  speed: 1,
+  tab: "data",
+  recursive: false,
+  chapters: [],
+  line: null,
+  err: false,
+  cause: null,
+  where: "",
+  sentence: [],
+  details: [],
+  printed: null,
+  last: false,
+  callSum: "",
+  hint: null,
+  epoch: 0,
+};
+/** The boxes the player draws in. The page owns them (React renders them, empty); the player fills them and shows / hides the panes. */
+export interface PlayerEls {
+  /** the app's root (.vz): the animations' speed (--vz-dur) is set on it */
+  root: HTMLElement;
+  /** the column the pictures are in (scrolls on a narrow screen); data-split is set on it while the call tree shows over the data */
+  right: HTMLElement;
+  /** the caption over the pictures, which stays at the top of the column (scrolling a picture into view leaves room for it) */
+  caption?: HTMLElement | null;
+  stage: HTMLElement;
+  varBar: HTMLElement;
+  /** the call tree's pane, and the box in it the tree goes in */
+  treePane: HTMLElement;
+  calls: HTMLElement;
+  /** the code tree's pane */
+  outline: HTMLElement;
+}
+export interface PlayerHooks {
+  /** a caller's line badge is hovered: light that line of the code (null: hover ended) */
+  onLineHover?: (line: number | null) => void;
+}
+export type Player = ReturnType<typeof createPlayer>;
+
+/** The visualizer without the page around it: replays a trace in the boxes it's given (the data, the variables, the call tree, the code
+ * tree) and tells the page what to show around them (the caption, the line, the output) through subscribe / getSnapshot. */
+export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
+  const { root: host, right, stage, varBar, treePane } = els;
+  const caption = els.caption || null;
   let code = []; // the lines of the code that was traced
-  let tracedCode = null,
-    tracedLang = null,
-    suggested = null; // the input that was filled in for the user (replaced when the code changes)
   let result = null; // the trace
   let story: { frames: any[]; chapters: any[]; entry: any; effects?: any[] } = { frames: [], chapters: [], entry: null }; // the run told line by line (see story.js): its frames are the stops
   let fk = 0; // the frame shown
@@ -2078,156 +2150,24 @@ export function mountApp(
     playing = false,
     speed = 1,
     timer = null,
-    tab = "data";
-
-  // static parts
-  const editKeys = (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      run();
-    } else if (e.key === "Tab" && !e.shiftKey && e.target === editor) {
-      e.preventDefault();
-      document.execCommand("insertText", false, "    "); // (keeps undo working; Esc then Tab leaves the editor)
-    } else if (e.key === "Escape") e.target.blur();
+    tab: "data" | "outline" = "data";
+  let hint: string | null = null,
+    callSum = "",
+    epoch = 0;
+  // the page subscribes to what's shown (useSyncExternalStore): one snapshot per change, the same object until the next
+  let view: PlayerView = EMPTY_VIEW;
+  const listeners = new Set<() => void>();
+  const emit = () => {
+    view = snapshot();
+    listeners.forEach((l) => l());
   };
-  const editor = h("textarea.vz-editor", { spellcheck: false, ariaLabel: "Code", onkeydown: editKeys });
-  const langPick = h(
-    "select.vz-lang",
-    { ariaLabel: "Language" },
-    h("option", { value: "python", textContent: "Python" }),
-    h("option", { value: "javascript", textContent: "JavaScript" }),
-    h("option", { value: "cpp", textContent: "C++" }),
-  );
-  editor.setAttribute("autocapitalize", "off");
-  const input = h("textarea.vz-input", {
-    spellcheck: false,
-    rows: 2,
-    ariaLabel: "Input: the call to run",
-    placeholder:
-      "A call, like fib(5), or LeetCode test cases pasted from the problem (nums = [2,7,11,15], target = 9) or its Testcase tab. Leave empty to run a script, or for a suggested call.",
-    onkeydown: editKeys,
-  });
-  const runBtn = h("button.primary.vz-run", { textContent: "Run", title: "Run (Ctrl+Enter)", onclick: () => run() });
-  // shown when the code was edited since the run that's shown (its lines no longer match)
-  const editedTag = h("span.vz-edited", { textContent: "edited · Ctrl+Enter runs it", hidden: true });
-  const note = h("p.vz-note");
-  const caseBar = h("div.vz-cases", { role: "group", ariaLabel: "Test case", hidden: true });
-  // The code is always editable: the editor lies over the source column of the traced lines (codeBox), which show under it what the run
-  // does (the line that just ran; for an error, the line that failed and the one that set it up). Both scroll together in codeWrap; the
-  // gutter (line numbers) takes clicks: the next time that line runs.
-  const codeBox = h("div.vz-code");
-  const codeWrap = h("div.vz-codewrap", {}, codeBox, editor);
-  const caption = h("div.vz-caption");
-  const stage = h("div.vz-stage");
-  // the current call's variables, in a row under the caption: where the line that ran is said, what it left is (a caller's stay on its card)
-  const varBar = h("div.vz-varbar", { ariaLabel: "Variables" });
-  const outBox = h("div.vz-out");
-  const status = h("p.vz-status");
-  const counter = h("span.vz-count");
-  // the run as a bar cut into its chapters (the passes of the outer loop; an error is a red piece at the end): a click or a drag goes there
-  const timeline = h("div.vz-time", { role: "slider", ariaLabel: "Where in the run", ariaValueMin: "1" });
-  const seek = (e) => {
-    const r = timeline.getBoundingClientRect();
-    if (r.width) goFrame(Math.floor(((e.clientX - r.left) / r.width) * story.frames.length));
-  };
-  timeline.onpointerdown = (e) => {
-    timeline.setPointerCapture(e.pointerId);
-    seek(e);
-  };
-  timeline.onpointermove = (e) => timeline.hasPointerCapture(e.pointerId) && seek(e);
-  new ResizeObserver(() => labelChapters()).observe(timeline);
-  const btn = (label, title, fn) => h("button.vz-btn", { textContent: label, title, ariaLabel: title, onclick: fn });
-  const playBtn = btn("▶", "Play / pause (space)", () => toggle());
-  // the moves with keys of their own, in a menu
-  const item = (label, keys, fn) =>
-    h("button.vz-mi", { role: "menuitem", onclick: fn }, h("span", { textContent: label }), h("kbd", { textContent: keys }));
-  const speedItem = item("Speed", "1×", () => {
-    speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
-    speedItem.lastChild.textContent = `${speed}×`;
-    host.style.setProperty("--vz-dur", `${Math.round(320 / speed)}ms`);
-    if (playing) schedule();
-  });
-  const menuDo = (fn) => () => {
-    closeMenu();
-    fn();
-  };
-  const menu = h(
-    "div.vz-menu",
-    { role: "menu", hidden: true },
-    item(
-      "First step",
-      "Home",
-      menuDo(() => goFrame(0)),
-    ),
-    item(
-      "Last step",
-      "End",
-      menuDo(() => goFrame(story.frames.length - 1)),
-    ),
-    item(
-      "Step over the calls",
-      "⇧→",
-      menuDo(() => jump("over")),
-    ),
-    item(
-      "Back over the calls",
-      "⇧←",
-      menuDo(() => jump("back")),
-    ),
-    item(
-      "Step out of this call",
-      "⇧↑",
-      menuDo(() => jump("out")),
-    ),
-    item(
-      "Next loop pass",
-      "⇧↓",
-      menuDo(() => jump("pass")),
-    ),
-    speedItem,
-  );
-  const menuBtn = btn("⋯", "More: jumps and speed", () => (menu.hidden ? openMenu() : closeMenu()));
-  menuBtn.ariaHasPopup = "menu";
-  function openMenu() {
-    menu.hidden = false;
-    menuBtn.ariaExpanded = "true";
-    menu.querySelector("button")?.focus();
-  }
-  function closeMenu() {
-    menu.hidden = true;
-    menuBtn.ariaExpanded = "false";
-  }
-  document.addEventListener("pointerdown", (e) => !menu.hidden && !menu.parentElement?.contains(e.target as Node) && closeMenu());
   // the pictures: the data (the current call's structures; above them, when the code recurses, the tree of its calls, the way down to the
   // current one lit), and the code's statement tree
   const calls = new CallTreeView((n) => go(n));
   const codeTree = new CodeTreeView((line) => jumpToLine(line));
-  const callSum = h("p.vz-csum");
-  const treePane = h("div.vz-pane.vz-calls", {}, callSum, calls.el);
-  const panes = { data: stage, outline: h("div.vz-pane", {}, codeTree.el) };
-  const TABS = { data: "Data", outline: "Code tree" };
-  const tabBtns = Object.entries(TABS).map(([k, label]) => h("button.vz-tab", { textContent: label, onclick: () => show(k) }));
-  const controls = h(
-    "div.vz-controls",
-    {},
-    btn("❘◀", "Back (←)", () => goFrame(fk - 1)),
-    playBtn,
-    btn("▶❘", "Next (→)", () => goFrame(fk + 1)),
-    timeline,
-    counter,
-    h("span.vz-more", {}, menuBtn, menu),
-  );
-  const right = h(
-    "section.vz-right",
-    { ariaLabel: "What the program does" },
-    h("div.vz-tabs", { role: "group", ariaLabel: "Picture" }, tabBtns),
-    caption,
-    varBar,
-    treePane,
-    panes.outline,
-    stage,
-    outBox,
-  );
+  els.calls.replaceChildren(calls.el);
+  els.outline.replaceChildren(codeTree.el);
+  const panes = { data: stage, outline: els.outline };
   // hovering (or focusing) a variable lights everywhere it's drawn in its call: its chip, pointers, the cells they point at
   const linkScope = (t) => {
     const fr = t.closest(".vz-frame");
@@ -2247,35 +2187,18 @@ export function mountApp(
   // the room boxes have kept (holdRoom) was for another width
   let room = new WeakMap(),
     rightWidth = 0;
-  new ResizeObserver(() => {
+  const resized = new ResizeObserver(() => {
     if (right.clientWidth === rightWidth) return;
     rightWidth = right.clientWidth;
     freeRoom();
-  }).observe(right);
+    emit();
+  });
+  resized.observe(right);
   right.addEventListener("mouseover", linkOn);
   right.addEventListener("focusin", linkOn);
   right.addEventListener("mouseout", linkOff);
   right.addEventListener("focusout", linkOff);
-  host.append(
-    h(
-      "div.vz-body",
-      {},
-      h(
-        "section.vz-left",
-        { ariaLabel: "Code and input" },
-        h("div.vz-head", {}, langPick, editedTag),
-        codeWrap,
-        h("div.vz-head", {}, h("b", { textContent: "Input" })),
-        h("div.vz-inrow", {}, input, runBtn),
-        caseBar,
-        note,
-        status,
-      ),
-      right,
-    ),
-    controls,
-  );
-
+  host.style.setProperty("--vz-dur", "320ms");
   const steps = () => (result ? result.steps : []);
   const currentStep = () => steps()[i];
   // A bigger move, over the frames: step over (the next line of this call or its caller: the calls the line makes are skipped), back
@@ -2300,15 +2223,9 @@ export function mountApp(
     const k = kind === "back" ? fs.findLastIndex((f, n) => n < fk && to(f)) : fs.findIndex((f, n) => n > fk && to(f));
     goFrame(k >= 0 ? k : kind === "back" ? 0 : fs.length - 1);
   }
-  function onKey(e) {
-    if (e.key === "Escape" && !menu.hidden) {
-      closeMenu();
-      menuBtn.focus();
-      return;
-    }
-    // typing goes to the text boxes; a focused button already handles its own keys
-    if (e.target.matches("textarea, input, select") || (e.key === " " && e.target.matches("button")) || e.ctrlKey || e.metaKey || e.altKey)
-      return;
+  // The keys that move through the run. The page decides which key presses are for it (not typing, not a menu): true when it was one.
+  function key(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === "ArrowRight" && e.shiftKey) jump("over");
     else if (e.key === "ArrowLeft" && e.shiftKey) jump("back");
     else if (e.key === "ArrowUp" && e.shiftKey) jump("out");
@@ -2318,66 +2235,32 @@ export function mountApp(
     else if (e.key === "Home") goFrame(0);
     else if (e.key === "End") goFrame(story.frames.length - 1);
     else if (e.key === " ") toggle();
-    else return;
+    else return false;
     e.preventDefault();
+    return true;
   }
-  function show(k) {
+  function show(k: "data" | "outline") {
     tab = k;
     for (const [name, pane] of Object.entries(panes)) pane.hidden = name !== k;
     treePane.hidden = !(k === "data" && recursive);
-    right.classList.toggle("split", !treePane.hidden);
+    right.dataset.split = String(!treePane.hidden);
     varBar.hidden = k !== "data";
-    tabBtns.forEach((b, n) => (b.ariaPressed = String(Object.keys(TABS)[n] === k)));
     if (story.frames.length) draw(false);
+    else emit();
   }
-  // The run shown is of other code once the code is edited: it goes, until the next Run.
-  function clearRun() {
+  // The run shown is of other code once the code is edited: it goes, until the next Run. `why` is said where the caption was.
+  function clear(why: string | null = null) {
     stop();
-    result = picked = null;
+    result = null;
     effects = [];
     story = { frames: [], chapters: [], entry: null };
     fk = 0;
     frameEls.clear();
-    for (const box of [stage, varBar, caption, outBox, calls.el, codeTree.el, caseBar]) box.replaceChildren();
+    for (const box of [stage, varBar, calls.el, codeTree.el]) box.replaceChildren();
     freeRoom();
-    caption.append(h("span.vz-hint", { textContent: "The code changed: press Run (Ctrl+Enter) to trace it." }));
-    callSum.textContent = note.textContent = "";
-    caseBar.hidden = true;
-    timeline.replaceChildren();
-    counter.textContent = "";
-  }
-  // The lines under the editor, for the code in it. Their marks are the run's only while the code is the code that ran.
-  let rowsFor = null;
-  function syncRows() {
-    const text = editor.value;
-    if (rowsFor !== text) {
-      codeBox.replaceChildren(
-        ...text
-          .split("\n")
-          .map((line, n) =>
-            h(
-              "div.vz-line",
-              { onclick: () => jumpToLine(n + 1) },
-              h("span.vz-ln", { textContent: String(n + 1), title: "Go to the next time this line runs" }),
-              h("span.vz-src", { textContent: line || " " }),
-            ),
-          ),
-      );
-      rowsFor = text;
-    }
-    fitEditor();
-    const fresh = text === tracedCode && steps().length > 0;
-    editedTag.hidden = tracedCode === null || text === tracedCode;
-    codeWrap.classList.toggle("stale", !fresh);
-    return fresh;
-  }
-  // the editor as big as its text (or the box): it doesn't scroll itself, the box scrolls it with the lines under it
-  function fitEditor() {
-    const gutter = (codeBox.querySelector(".vz-src") as HTMLElement | null)?.offsetLeft;
-    if (gutter) codeWrap.style.setProperty("--vz-gutter", `${gutter}px`);
-    editor.style.height = editor.style.width = "0";
-    editor.style.height = `${Math.max(editor.scrollHeight, codeWrap.clientHeight)}px`;
-    editor.style.width = `${Math.max(editor.scrollWidth, codeWrap.clientWidth - (gutter || 0))}px`;
+    callSum = "";
+    hint = why;
+    emit();
   }
   function jumpToLine(line) {
     const fs = story.frames;
@@ -2386,19 +2269,11 @@ export function mountApp(
     if (k < 0) k = fs.findIndex(at); // (wraps around to the first time)
     if (k >= 0) goFrame(k);
   }
-  function load(ex) {
-    caseAt = 0;
-    editor.value = ex.code;
-    input.value = ex.input;
-    langPick.value = ex.lang;
-    suggested = null;
-    picker.value = String(examples.indexOf(ex));
-    run();
-  }
   function stop() {
+    const was = playing;
     playing = false;
     clearTimeout(timer);
-    playBtn.textContent = "▶";
+    if (was) emit();
   }
   function schedule() {
     clearTimeout(timer);
@@ -2413,10 +2288,15 @@ export function mountApp(
     if (playing) return stop();
     if (fk >= story.frames.length - 1) goFrame(0);
     playing = true;
-    playBtn.textContent = "⏸";
+    emit();
     schedule();
   }
-
+  function setSpeed(v: number) {
+    speed = v;
+    host.style.setProperty("--vz-dur", `${Math.round(320 / speed)}ms`);
+    if (playing) schedule();
+    emit();
+  }
   // views live as long as their frame and variable, so a change animates instead of redrawing
   const frameEls = new Map(); // frame id -> { el, vars, views: Map(name -> { kind, view, wrap }) }
   const framePref = new Map(); // frame id -> open or not, once its header was clicked
@@ -2452,31 +2332,7 @@ export function mountApp(
       f = fs[fk],
       s = all[i],
       prev = fk > 0 ? all[fs[fk - 1].i] : undefined;
-    counter.textContent = `${fk + 1} / ${fs.length}`;
-    timeline.ariaValueMax = String(fs.length);
-    timeline.ariaValueNow = String(fk + 1);
-    markTimeline();
-    // code: the line that just ran; for an error, the line that failed (red) and the line that set it up (tagged)
-    const fresh = syncRows(); // (code edited since the run: its lines don't match, so they're not marked)
-    const err = f.kind === "error",
-      cause = err ? f.cause : null;
-    [...codeBox.children].forEach((row, n) => {
-      row.classList.toggle("cur", fresh && !err && n + 1 === f.line);
-      row.classList.toggle("bad", fresh && err && n + 1 === f.line);
-      const why = fresh && cause && n + 1 === cause.line ? `← ${cause.name} became ${cause.value} here` : "";
-      let tag = row.querySelector(".vz-tag");
-      if (why && !tag) row.append((tag = h("span.vz-tag")));
-      if (tag && why) tag.textContent = why;
-      else tag?.remove();
-    });
-    const curLine = fresh && f.line && (codeBox.children[f.line - 1] as HTMLElement | undefined);
-    if (curLine && document.activeElement !== editor) {
-      const top = curLine.offsetTop, // (.vz-code is at the top of the box, so this is measured from the box's top)
-        bottom = top + curLine.offsetHeight;
-      if (top < codeWrap.scrollTop || bottom > codeWrap.scrollTop + codeWrap.clientHeight)
-        codeWrap.scrollTop = top - codeWrap.clientHeight / 2;
-    }
-    caption.replaceChildren(...captionFor(f, s));
+    const err = f.kind === "error";
     drawStack(s, prev, animate);
     if (tab === "data" && recursive) calls.update(i, s, pendingAll(s), err);
     else if (tab === "outline") {
@@ -2484,26 +2340,36 @@ export function mountApp(
       for (const g of fs.slice(0, fk + 1)) if (g.line && g.kind !== "call") counts.set(g.line, (counts.get(g.line) || 0) + 1);
       codeTree.update(f.line || s.line, counts);
     }
-    // output and the final result
-    const out = [...all.slice(0, i + 1)].reverse().find((x) => x.out)?.out;
-    const last = fk === fs.length - 1;
-    outBox.replaceChildren(
-      ...(out ? [h("div.vz-label", { textContent: "Printed" }), h("pre.vz-print", { textContent: out })] : []),
-      ...(last && result.result
-        ? [h("div.vz-result", {}, h("span", { textContent: "Result " }), h("b", { textContent: resultText(result.result) }), ...verdict())]
-        : []),
-      ...(last && result.error ? [h("div.vz-error", { textContent: result.error })] : []),
-      ...(last && result.truncated
-        ? [h("div.vz-error", { textContent: "Stopped after 1,500 steps. Try a smaller input to see the whole run." })]
-        : []),
-    );
     holdRoom();
     if (tab === "data") keepInView();
+    emit();
   }
-  // Boxes only grow while stepping, so nothing moves under the reader's eye from one step to the next: the caption, the variables and
-  // each picture keep the most room they've needed (until the next run, or a change of the column's width).
+  // What the page shows around the pictures, for the frame shown.
+  function snapshot(): PlayerView {
+    const fs = story.frames,
+      f = fs[fk],
+      all = steps(),
+      s = all[i];
+    const base = { ...EMPTY_VIEW, playing, speed, tab, recursive, callSum, hint, epoch };
+    if (!result || !f || !s) return base;
+    const out = [...all.slice(0, i + 1)].reverse().find((x) => x.out)?.out;
+    return {
+      ...base,
+      frames: fs.length,
+      at: fk,
+      chapters: story.chapters,
+      line: f.line || null,
+      err: f.kind === "error",
+      cause: f.kind === "error" ? f.cause || null : null,
+      ...captionFor(f, s),
+      printed: out || null,
+      last: fk === fs.length - 1,
+    };
+  }
+  // Boxes only grow while stepping, so nothing moves under the reader's eye from one step to the next: the variables and each picture
+  // keep the most room they've needed (until the next run, or a change of the column's width). (The page does the same for the caption.)
   function holdRoom() {
-    for (const el of [caption, varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[]) {
+    for (const el of [varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[]) {
       const need = el.offsetHeight;
       if (need <= (room.get(el) || 0)) continue;
       room.set(el, need);
@@ -2512,7 +2378,8 @@ export function mountApp(
   }
   function freeRoom() {
     room = new WeakMap();
-    for (const el of [caption, varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[]) el.style.minHeight = "";
+    epoch++;
+    for (const el of [varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[]) el.style.minHeight = "";
   }
   // What the line touched stays in view without scrolling by hand: each of the current call's pictures scrolls its own box to the cells
   // the line touched (or else where its variables point), and the pictures' box to the picture the line touched.
@@ -2567,46 +2434,6 @@ export function mountApp(
     );
   }
 
-  // The timeline: one piece per chapter, as long as its frames. A piece's label shortens to its number when it's narrow.
-  function buildTimeline() {
-    const all = steps();
-    timeline.replaceChildren(
-      ...story.chapters.map((c) => {
-        const seg = h(`span.vz-seg${c.error ? ".error" : ""}`, { title: c.hint ? `${c.label} · ${c.hint}` : c.label });
-        seg.style.flexGrow = String(c.end - c.at);
-        seg.append(h("i"), h("span"));
-        // a call's piece: hovering it lights its calls in the tree
-        const id = c.label.startsWith("Call") ? frameAt(all, story.frames[c.at].i) : null;
-        if (id !== null) {
-          seg.onpointerenter = () => calls.light(id);
-          seg.onpointerleave = () => calls.light(null);
-        }
-        return seg;
-      }),
-    );
-    labelChapters();
-  }
-  function labelChapters() {
-    story.chapters.forEach((c, k) => {
-      const seg = /** @type {HTMLElement} */ timeline.children[k];
-      if (!seg) return;
-      const w = seg.clientWidth;
-      const call = c.label.startsWith("Call") && c.hint;
-      const full = call ? c.hint : c.label;
-      const short = c.label.match(/\d+$/)?.[0] || (c.error ? "!" : "");
-      seg.lastChild.textContent = w >= full.length * 6.5 + 12 ? full : w >= 18 ? short : "";
-    });
-  }
-  function markTimeline() {
-    story.chapters.forEach((c, k) => {
-      const seg = timeline.children[k];
-      if (!seg) return;
-      const done = fk >= c.end ? 1 : fk < c.at ? 0 : (fk - c.at + 1) / (c.end - c.at);
-      seg.classList.toggle("on", fk >= c.at && fk < c.end);
-      (seg.firstChild as HTMLElement).style.width = `${done * 100}%`;
-    });
-  }
-
   // A value the line that ran copied flies from where it was read to where it went (a cell, a variable); a call's result flies up the
   // tree to its caller.
   function fly() {
@@ -2658,43 +2485,27 @@ export function mountApp(
     }
   }
 
-  // a sentence (see story.js) as nodes: code, values (accent) and errors (red)
-  const say = (parts) =>
-    parts.map((p) =>
-      typeof p === "string"
-        ? p
-        : p.code !== undefined
-          ? h("code", { textContent: p.code })
-          : p.val !== undefined
-            ? h("b.vz-val", { textContent: p.val })
-            : h("b.vz-err", { textContent: p.err }),
-    );
   // the caption: where the run is (the loop's pass, or the calls down to this one), what the line did, and for an error, why
   function captionFor(f, s) {
     const details = [f.detail, f.detail2, recursive && waitNote(f, s), ...(f.kind === "call" ? repeatNote(i).map((t) => [t]) : [])];
-    return [
-      h("div.vz-where", {}, whereOf(f, s)),
-      h("div.vz-say", {}, say(f.sentence)),
-      ...details.filter(Boolean).map((d) => h("div.vz-detail", {}, say(d))),
-    ];
+    return { where: whereOf(f, s), sentence: f.sentence || [], details: details.filter(Boolean) };
   }
   const callLabel = (g) => callOf.get(g.id)?.label || `${fnName(g.fn)}()`;
-  function whereOf(f, s) {
+  function whereOf(f, s): string {
     const calls = s.stack.filter((g) => g.fn !== "<module>");
     // recursion: the calls down to this one (the tree's lit path)
     if (recursive && calls.length) {
       const path = calls.length > 4 ? [calls[0], null, ...calls.slice(-2)] : calls;
-      return path.flatMap((g, k) => [k ? " › " : "", g ? h("span", { textContent: callLabel(g) }) : "…"]);
+      return path.map((g) => (g ? callLabel(g) : "…")).join(" › ");
     }
     const c = story.chapters.find((x) => fk >= x.at && fk < x.end);
-    if (!c) return [];
+    if (!c) return "";
     const kind = c.label.replace(/ \d+$/, "");
     const of = /\d$/.test(c.label) ? ` of ${story.chapters.filter((x) => x.label.startsWith(`${kind} `)).length}` : "";
     const top = s.stack[s.stack.length - 1];
     const inside = top && story.entry && top.id !== story.entry.id && top.fn !== "<module>" ? ` · inside ${callLabel(top)}` : "";
-    return [`${c.label}${of}${c.hint ? ` · ${c.hint}` : ""}${inside}`];
+    return `${c.label}${of}${c.hint ? ` · ${c.hint}` : ""}${inside}`;
   }
-
   // A caller waiting on the calls its line makes, its line with the values they returned so far put in, and "?" for the one running
   // (return fib(n - 1) + fib(n - 2) → return 1 + ?). null when that can't be told from the line.
   function pendingOf(g) {
@@ -2807,6 +2618,12 @@ export function mountApp(
           framePref.set(id, !fe.open);
           draw(false);
         };
+        fe.head.onkeydown = (e) => {
+          if (fe.isTop || (e.key !== "Enter" && e.key !== " ")) return;
+          e.preventDefault();
+          e.stopPropagation(); // (space would also play the run)
+          fe.head.click();
+        };
         fe.el.append(fe.head, fe.scalars, fe.structs);
         if (animate) fe.el.classList.add("enter");
         frameEls.set(f.id, fe);
@@ -2826,6 +2643,15 @@ export function mountApp(
         if (fe.scalars.parentNode !== varBar) varBar.replaceChildren(fe.scalars);
       } else if (fe.scalars.parentNode !== fe.el) fe.el.insertBefore(fe.scalars, fe.structs);
       fe.head.title = isTop ? "" : `Click to ${fe.open ? "hide" : "show"} this call's data`;
+      if (isTop) {
+        fe.head.removeAttribute("role");
+        fe.head.removeAttribute("tabindex");
+        fe.head.removeAttribute("aria-expanded");
+      } else {
+        fe.head.setAttribute("role", "button");
+        fe.head.tabIndex = 0;
+        fe.head.ariaExpanded = String(fe.open);
+      }
       frameHead(fe, f, s, slot, isTop);
       // nodes the outer frames point at (recursion on a tree): drawn too, so the top frame shows the whole tree and the path down it
       const outerNodes = s.stack.slice(0, depth).flatMap((o) => o.loc.filter(([, x]) => isNode(objOf(x, s.heap))).map(([, x]) => x.r));
@@ -2853,7 +2679,7 @@ export function mountApp(
     if (!box) return;
     const r = e.getBoundingClientRect(),
       b = box.getBoundingClientRect(),
-      top = b.top + (box === right ? caption.offsetHeight : 0); // (the caption stays at the top of the column)
+      top = b.top + (box === right ? caption?.offsetHeight || 0 : 0); // (the caption stays at the top of the column)
     if (r.bottom > b.bottom) box.scrollTop += Math.min(r.bottom - b.bottom, r.top - top);
     else if (r.top < top) box.scrollTop -= top - r.top;
   }
@@ -2895,14 +2721,8 @@ export function mountApp(
     // line badge for non-top frames (shows where the caller is paused)
     if (!isTop) {
       const lineBadge = h("span.vz-line-badge", { textContent: `line ${f.line}` });
-      lineBadge.onmouseenter = () => {
-        const codeLine = codeBox.children[f.line - 1];
-        if (codeLine) codeLine.classList.add("paused-at");
-      };
-      lineBadge.onmouseleave = () => {
-        const codeLine = codeBox.children[f.line - 1];
-        if (codeLine) codeLine.classList.remove("paused-at");
-      };
+      lineBadge.onmouseenter = () => hooks.onLineHover?.(f.line);
+      lineBadge.onmouseleave = () => hooks.onLineHover?.(null);
       children.push(lineBadge);
     }
 
@@ -3432,308 +3252,87 @@ export function mountApp(
     [...fe.chips.values()].forEach((c, k) => fe.scalars.children[k] !== c && fe.scalars.insertBefore(c, fe.scalars.children[k] || null));
   }
 
-  // the result; a linked list or tree as LeetCode writes it (ListNode [5,4,3,2,1]), not just its first node
-  function resultText({ v, heap }) {
-    const o = objOf(v, heap);
-    const j = o && isNode(o) ? toJSON(v, heap) : undefined;
-    return j === undefined ? fmt(v, heap) : `${o.cls} ${JSON.stringify(j)}`;
-  }
-  // LeetCode's expected answer for the case that ran, and whether the result is it (✓, ✗)
-  function verdict() {
-    if (!picked?.expected) return [];
-    if (picked.design) return [h("span.vz-exp", { textContent: ` · expected, call by call: ${picked.expected}` })];
-    const got = toJSON(result.result.v, result.result.heap);
-    const how = got === undefined ? null : compare(got, picked.expected);
-    const mark = { same: "✓", order: "✓ same items, in another order", different: "✗" }[how];
-    return [
-      h("span.vz-exp", { textContent: " · expected " }),
-      h("b", { textContent: picked.expected }),
-      mark && h(`span.vz-verdict.${how}`, { textContent: ` ${mark}` }),
-    ];
-  }
-  // the test cases in the input, as tabs (Case 1, Case 2 ...) to pick the one that runs. Each tab's mark says how that
-  // case came out (✓ right, ✗ wrong answer, ⚠ error, ⋯ cut off), with the reason in its tooltip; click to open it.
-  function showCases(list, statuses = null) {
-    caseBar.replaceChildren(
-      ...list.map((c, k) => {
-        const st = statuses?.[k];
-        return h(`button.vz-case${st?.cls ? `.${st.cls}` : ""}`, {
-          textContent: `${c.label}${st?.mark ? ` ${st.mark}` : ""}`,
-          title: st?.detail ? `${c.call}\n${st.detail}` : c.call,
-          ariaPressed: String(k === caseAt),
-          onclick: () => {
-            caseAt = k;
-            run();
-          },
-        });
+  // A new trace to replay (the code's lines, for the captions). false when it has no steps (the input called none of the code).
+  function load(r, lines: string[]) {
+    stop();
+    result = r;
+    code = lines;
+    hint = null;
+    frameEls.forEach((fe) => fe.el.remove());
+    frameEls.clear();
+    varBar.replaceChildren();
+    freeRoom();
+    framePref.clear();
+    lastTop = null;
+    const tree = callTree(r.steps);
+    callOf = new Map();
+    const walk = (n) =>
+      n.children.forEach((c) => {
+        callOf.set(c.id, c);
+        walk(c);
+      });
+    walk(tree);
+    sorts = new Set(
+      (r.conds || []).flatMap((c) => {
+        const on = c.ops.filter((o) => o.ix).map((o) => o.on);
+        return on.filter((x, k) => on.indexOf(x) !== k);
       }),
     );
-    caseBar.hidden = list.length < 2;
-  }
-  // How a case's run came out, for its tab and the summary: shown by caseStatus (exported, module scope).
-
-  let runs = 0;
-  let caseAt = 0; // the test case that runs, of those in the input
-  let picked = null; // the test case the shown run is of ({ label, call, expected, design, fn }), or null
-  let casesFn = null; // the function (or design class) the input's test cases last ran on
-  let casesChecked = true; // false after other code is pasted: the test cases stay if they're for the same function
-  // traces by code + input, so running every case (then switching between them) traces each only once
-  const traceCache = new Map();
-  let cacheBase = null;
-  function tracedFor(lang, code, driver) {
-    if (`${lang}\n${code}` !== cacheBase) {
-      traceCache.clear();
-      cacheBase = `${lang}\n${code}`;
-    }
-    const key = driver;
-    if (!traceCache.has(key)) {
-      const p = ask({ mode: "trace", lang, code, driver, text: "" });
-      p.catch(() => traceCache.delete(key)); // a timeout / crash isn't cached: it's worth retrying
-      traceCache.set(key, p);
-    }
-    return traceCache.get(key);
-  }
-  async function run() {
-    stop();
-    const my = ++runs;
-    const src = editor.value,
-      lang = langPick.value;
-    // an input that was filled in for other code gets suggested again for this code
-    const driver = input.value === suggested && (src !== tracedCode || lang !== tracedLang) ? "" : input.value;
-    runBtn.disabled = true;
-    syncRows();
-    note.textContent = "";
-    status.className = "vz-status";
-    status.textContent =
-      lang === "cpp"
-        ? box?.warm.cpp
-          ? "Compiling…"
-          : "Loading the C++ compiler…"
-        : box?.warm.python || lang === "javascript"
-          ? "Running…"
-          : "Starting Python…";
-    try {
-      // LeetCode test cases (pasted from the problem) become calls of the code's function, its values built into the nodes its
-      // parameters are (ListNode, TreeNode) from what the tracer reads in the code
-      let parsed = driver.trim() && lang !== "cpp" ? parseCases(driver) : null; // (C++'s input is C++: statements, the last the call)
-      let built = null,
-        chosen = null,
-        dropped = "";
-      if (parsed) {
-        const sig = await ask({ mode: "signature", lang, code: src, driver: "", text: "" });
-        if (my !== runs) return;
-        if (sig.error) throw new Error(sig.error);
-        built = testCalls(parsed, sig, lang);
-        // other code was pasted: its test cases stay only if they're for the same function (the solution, fixed, pasted again)
-        if (!casesChecked && casesFn && (built.error || built.runs[0].fn !== casesFn)) {
-          dropped = `The test cases were for ${casesFn.replace(/^Solution\(\)\./, "")}, so they were cleared.`;
-          input.value = "";
-          parsed = built = null;
-        } else if (built.error) throw new Error(built.error);
-        else {
-          caseAt = Math.min(caseAt, built.runs.length - 1);
-          chosen = built.runs[caseAt];
-          casesFn = chosen.fn;
-        }
-      }
-      casesChecked = true;
-      const given = chosen ? chosen.driver : dropped ? "" : driver;
-      // With several pasted cases, run every one (not just the open tab) so each tab shows whether that input
-      // passed (✓), gave a wrong answer (✗), or errored (⚠, with the message) — that's which input caused what.
-      // Ceiling: cases run one at a time (the worker is shared), so very many cases take the sum of their runs;
-      // results are cached (tracedFor), so switching tabs is free.
-      let r,
-        statuses = null;
-      if (built) {
-        const results = [];
-        for (const rn of built.runs) {
-          results.push(await tracedFor(lang, src, rn.driver));
-          if (my !== runs) return;
-        }
-        statuses = built.runs.map((rn, k) => caseStatus(rn, results[k]));
-        r = results[caseAt];
-      } else {
-        r = await tracedFor(lang, src, given);
-        if (my !== runs) return; // a newer run started meanwhile
-      }
-      showCases(built ? built.runs : [], statuses);
-      result = r;
-      picked = chosen;
-      setLanguage(r.lang || "python");
-      tracedCode = src;
-      tracedLang = lang;
-      status.textContent = "";
-      if ((!driver.trim() || dropped) && r.driver) input.value = suggested = r.driver;
-      input.rows = Math.min(8, Math.max(2, input.value.split("\n").length));
-      const who = r.guessed.includes("operations")
-        ? "These calls were"
-        : r.guessed.length
-          ? `The input for ${r.guessed.join(", ")} was`
-          : "This call was";
-      note.textContent = r.script
-        ? "No input, so the code ran as a script."
-        : given.trim()
-          ? ""
-          : `${who} picked automatically. Edit it to try your own, then press Run.`;
-      if (chosen) {
-        const n = chosen.call.split("\n").length;
-        note.replaceChildren(
-          `${chosen.label ? `${chosen.label}: ` : ""}ran `,
-          chosen.design ? `the test case's ${n} calls` : h("code", { textContent: clip(chosen.call, 140) }),
-          ...built.notes.map((x) => ` ${x}`),
-        );
-      }
-      // which inputs errored or gave a wrong answer, named, so a glance says what to open
-      if (statuses) {
-        const bad = statuses
-          .map((s, k) => ({ s, label: built.runs[k].label || `Case ${k + 1}` }))
-          .filter((x) => x.s.cls === "err" || x.s.cls === "bad");
-        if (bad.length)
-          note.append(h("span.vz-casesum", { textContent: ` — ${bad.map((x) => `${x.label} ${x.s.mark} ${x.s.detail}`).join("; ")}` }));
-      }
-      if (dropped) note.textContent = `${dropped} ${note.textContent}`;
-      code = src.split("\n");
-      syncRows();
-      if (document.activeElement === editor) editor.blur(); // (Ctrl+Enter in the code: the keys step through the run again)
-      frameEls.forEach((fe) => fe.el.remove());
-      frameEls.clear();
+    calls.build(tree);
+    callSum =
+      tree.calls < 2
+        ? ""
+        : `${tree.calls} calls${tree.repeats ? ` · ${tree.repeats} redo an earlier call (dashed): a memo / cache would save the ${tree.saved} calls they make` : ""}`;
+    codeTree.build(r.outline, code);
+    if (!r.steps.length) {
+      story = { frames: [], chapters: [], entry: null };
+      effects = [];
+      stage.replaceChildren();
       varBar.replaceChildren();
-      freeRoom();
-      framePref.clear();
-      lastTop = null;
-      const tree = callTree(r.steps);
-      callOf = new Map();
-      const walk = (n) =>
-        n.children.forEach((c) => {
-          callOf.set(c.id, c);
-          walk(c);
-        });
-      walk(tree);
-      sorts = new Set(
-        (r.conds || []).flatMap((c) => {
-          const on = c.ops.filter((o) => o.ix).map((o) => o.on);
-          return on.filter((x, k) => on.indexOf(x) !== k);
-        }),
-      );
-      calls.build(tree);
-      callSum.textContent =
-        tree.calls < 2
-          ? ""
-          : `${tree.calls} calls${tree.repeats ? ` · ${tree.repeats} redo an earlier call (dashed): a memo / cache would save the ${tree.saved} calls they make` : ""}`;
-      codeTree.build(r.outline, code);
-      if (!r.steps.length) {
-        status.className = "vz-status err";
-        status.textContent = r.error || "Nothing to show: the input didn't call any of the code's functions.";
-        stage.replaceChildren();
-        varBar.replaceChildren();
-        caption.replaceChildren();
-        outBox.replaceChildren();
-        return;
-      }
-      story = buildStory(r, code);
-      effects = story.effects;
-      fk = 0;
-      i = story.frames[0]?.i ?? 0;
-      recursive = r.steps.some((st) => new Set(st.stack.map((f) => f.fn)).size < st.stack.length);
-      buildTimeline();
+      recursive = false; // (no call tree over nothing: the last run's pane goes)
       show(tab);
-    } catch (e) {
-      if (my !== runs) return;
-      status.className = "vz-status err";
-      status.textContent = e.message;
-    } finally {
-      if (my === runs) runBtn.disabled = false;
+      return false;
     }
+    story = buildStory(r, code);
+    effects = story.effects;
+    fk = 0;
+    i = story.frames[0]?.i ?? 0;
+    recursive = r.steps.some((st) => new Set(st.stack.map((f) => f.fn)).size < st.stack.length);
+    show(tab);
+    return true;
   }
-
-  // Pasting. Code pasted over all of the code (or into an empty editor) loses the indentation it brings along and switches the language;
-  // test cases pasted over all of the input run. ⌘V / Ctrl+V anywhere else in the panel does the right one of these and runs.
-  const whole = (box) => !box.value.trim() || (box.selectionStart === 0 && box.selectionEnd === box.value.length);
-  const clipboard = (e) => e.clipboardData?.getData("text/plain") || "";
-  function newCode(text) {
-    langPick.value = detectLanguage(text);
-    if (parseCases(input.value))
-      casesChecked = false; // (kept if they're for the same function: see run())
-    else {
-      input.value = ""; // a call written for other code
-      suggested = null;
-    }
-    picker.value = "";
-    caseAt = 0;
+  // a chapter of the timeline is hovered: a call's chapter lights its calls in the tree (null: hover ended)
+  function lightChapter(k: number | null) {
+    const c = k === null ? null : story.chapters[k];
+    calls.light(c && c.label.startsWith("Call") ? frameAt(steps(), story.frames[c.at].i) : null);
   }
-  function newCases(box, text) {
-    box.focus();
-    document.execCommand("insertText", false, text.trim()); // (keeps undo)
-    caseAt = 0;
+  function destroy() {
+    stop();
+    resized.disconnect();
+    right.removeEventListener("mouseover", linkOn);
+    right.removeEventListener("focusin", linkOn);
+    right.removeEventListener("mouseout", linkOff);
+    right.removeEventListener("focusout", linkOff);
+    listeners.clear();
   }
-  editor.addEventListener("paste", (e) => {
-    const text = clipboard(e);
-    if (!text.trim() || !whole(editor)) return;
-    e.preventDefault();
-    if (parseCases(text)) {
-      // test cases, not code: they go to the input
-      input.select();
-      newCases(input, text);
-      return run();
-    }
-    document.execCommand("insertText", false, clean(text));
-    newCode(text);
-  });
-  input.addEventListener("paste", (e) => {
-    const text = clipboard(e);
-    if (!whole(input) || !parseCases(text)) return;
-    e.preventDefault();
-    newCases(input, text);
-    run();
-  });
-  input.addEventListener("input", () => (caseAt = 0));
-  document.addEventListener("paste", (e) => {
-    if (!host.isConnected || (e.target instanceof Element && e.target.closest("textarea, input, select, [contenteditable]"))) return;
-    const text = clipboard(e);
-    if (!text.trim()) return;
-    e.preventDefault();
-    if (parseCases(text)) {
-      input.value = text.trim();
-      caseAt = 0;
-    } else {
-      editor.value = clean(text);
-      newCode(text);
-    }
-    run();
-  });
-
-  document.addEventListener("keydown", onKey);
-  host.style.setProperty("--vz-dur", "320ms");
-  const groups = new Map();
-  examples.forEach((ex, n) => {
-    if (!groups.has(ex.group)) groups.set(ex.group, h("optgroup", { label: ex.group }));
-    groups.get(ex.group).append(h("option", { value: String(n), textContent: ex.title }));
-  });
-  picker.append(h("option", { value: "", textContent: "Your code", hidden: true }), ...groups.values());
-  picker.onchange = () => load(examples[+picker.value]);
-  editor.addEventListener("input", () => {
-    picker.value = ""; // edited: no longer the example
-    if (result && editor.value !== tracedCode) clearRun(); // (the run was of other code)
-    syncRows();
-  });
-  new ResizeObserver(() => fitEditor()).observe(codeWrap);
   show("data");
   return {
-    take(src, driver = "", lang = src == null ? "python" : detectLanguage(src)) {
-      if (src == null) return load(examples[0]);
-      if (!driver && parseCases(src)) {
-        // test cases selected on a problem's page: run on the code that's here
-        input.value = src.trim();
-        caseAt = 0;
-        return run();
-      }
-      editor.value = clean(src);
-      input.value = driver;
-      langPick.value = lang;
-      suggested = null;
-      picker.value = "";
-      run();
+    subscribe(l: () => void) {
+      listeners.add(l);
+      return () => listeners.delete(l);
     },
-    now: () => ({ code: editor.value, input: input.value, lang: langPick.value }),
+    getSnapshot: () => view,
+    load,
+    clear,
+    goFrame: (k: number) => goFrame(k),
+    jump,
+    toggle,
+    stop,
+    setSpeed,
+    show,
+    jumpToLine,
+    key,
+    lightChapter,
+    destroy,
   };
 }

@@ -1,0 +1,593 @@
+// Visualiza's page (the extension's side panel, and the web build): the code and its input on the left, the pictures of the run on the
+// right, the controls under them. React + Cloudflare's Kumo design system; the pictures are drawn by the player (visualizer.ts), which
+// this page gives empty boxes to and follows through useSyncExternalStore.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { InputArea } from "@cloudflare/kumo/components/input";
+import { Label } from "@cloudflare/kumo/components/label";
+import { Loader } from "@cloudflare/kumo/components/loader";
+import { Select } from "@cloudflare/kumo/components/select";
+import { Tabs } from "@cloudflare/kumo/components/tabs";
+import { Text } from "@cloudflare/kumo/components/text";
+import { Banner } from "@cloudflare/kumo/components/banner";
+import { cn } from "@cloudflare/kumo/utils";
+import { ArrowSquareOutIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { calls as testCalls, parseCases } from "../leetcode.js";
+import {
+  ask,
+  caseStatus,
+  clean,
+  clip,
+  createPlayer,
+  detectLanguage,
+  EMPTY_VIEW,
+  isWarm,
+  setLanguage,
+  type Player,
+  type PlayerView,
+} from "../visualizer.js";
+import { Caption, CodeEditor, Controls, EditedBadge, IconButton, InlineCode, Output } from "./parts.js";
+
+export type Example = { group: string; title: string; code: string; input: string; lang: string };
+export interface AppApi {
+  /** Code to show and run (from a page, or a tab's address): test cases alone run on the code that's there; null loads the first example. */
+  take(src?: string | null, driver?: string, lang?: string): void;
+  /** The code, the input and the language as they are now. */
+  now(): { code: string; input: string; lang: string };
+}
+export interface AppProps {
+  examples: Example[];
+  tagline: string;
+  /** the extension's "open in a tab" (the web build has none) */
+  onOpenTab?: () => void;
+  onReady?: (api: AppApi) => void;
+}
+const LANGS = { python: "Python", javascript: "JavaScript", cpp: "C++" };
+const noSubscribe = () => () => {};
+const emptyView = () => EMPTY_VIEW;
+type Status = { text: string; err: boolean } | null;
+type Cases = { list: any[]; statuses: { mark: string; cls: string; detail: string }[] | null };
+
+/** Kumo Tabs that hand focus back to the page after a mouse click, so the arrow keys step through the run again (as they did before the
+ * tabs were focused). From the keyboard they keep the tab list's own keys (arrows, Home, End). `label` names the tab list (Kumo's Tabs
+ * doesn't pass an aria-label on). */
+function PointerTabs({ label, ...props }: React.ComponentProps<typeof Tabs> & { label: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => ref.current?.querySelector("[role=tablist]")?.setAttribute("aria-label", label));
+  return (
+    <div ref={ref} className="contents" onClick={(e) => e.detail > 0 && (document.activeElement as HTMLElement | null)?.blur()}>
+      <Tabs {...props} />
+    </div>
+  );
+}
+
+export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
+  const [code, setCodeS] = useState("");
+  const [input, setInputS] = useState("");
+  const [lang, setLangS] = useState("python");
+  const [caseAt, setCaseAtS] = useState(0);
+  const [example, setExample] = useState(""); // the example shown ("": the user's own code)
+  const [running, setRunning] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
+  const [note, setNote] = useState<ReactNode>(null);
+  const [cases, setCases] = useState<Cases>({ list: [], statuses: null });
+  const [tracedCode, setTracedCode] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ result: any; picked: any } | null>(null); // the run shown, and the test case it is of
+  const [hoverLine, setHoverLine] = useState<number | null>(null);
+
+  // What the handlers read: the latest values, set along with the state, so a run started right after a change sees the change.
+  const cur = useRef({ code: "", input: "", lang: "python", caseAt: 0 });
+  const setCode = (v: string) => setCodeS((cur.current.code = v));
+  const setInput = (v: string) => setInputS((cur.current.input = v));
+  const setLang = (v: string) => setLangS((cur.current.lang = v));
+  const setCaseAt = (v: number) => setCaseAtS((cur.current.caseAt = v));
+  // the runs' own bookkeeping (not drawn)
+  const mem = useRef({
+    runs: 0,
+    suggested: null as string | null, // the input that was filled in for the user (replaced when the code changes)
+    tracedCode: null as string | null,
+    tracedLang: null as string | null,
+    result: null as any,
+    casesFn: null as string | null, // the function (or design class) the input's test cases last ran on
+    casesChecked: true, // false after other code is pasted: the test cases stay if they're for the same function
+    cache: new Map<string, Promise<any>>(), // traces by input (for one code), so each test case is traced only once
+    cacheBase: null as string | null,
+  });
+
+  // the player, drawing in the boxes below
+  const rootRef = useRef<HTMLDivElement>(null);
+  const rightRef = useRef<HTMLElement>(null);
+  const captionRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const varBarRef = useRef<HTMLDivElement>(null);
+  const treePaneRef = useRef<HTMLDivElement>(null);
+  const callsRef = useRef<HTMLDivElement>(null);
+  const outlineRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const playerRef = useRef<Player | null>(null);
+  const [player, setPlayer] = useState<Player | null>(null);
+  useLayoutEffect(() => {
+    const p = createPlayer(
+      {
+        root: rootRef.current,
+        right: rightRef.current,
+        caption: captionRef.current,
+        stage: stageRef.current,
+        varBar: varBarRef.current,
+        treePane: treePaneRef.current,
+        calls: callsRef.current,
+        outline: outlineRef.current,
+      },
+      { onLineHover: setHoverLine },
+    );
+    playerRef.current = p;
+    setPlayer(p);
+    return () => {
+      p.destroy();
+      playerRef.current = null;
+    };
+  }, []);
+  const view: PlayerView = useSyncExternalStore(player ? player.subscribe : noSubscribe, player ? player.getSnapshot : emptyView);
+
+  function tracedFor(lang: string, src: string, driver: string) {
+    const m = mem.current;
+    if (`${lang}\n${src}` !== m.cacheBase) {
+      m.cache.clear();
+      m.cacheBase = `${lang}\n${src}`;
+    }
+    if (!m.cache.has(driver)) {
+      const p = ask({ mode: "trace", lang, code: src, driver, text: "" });
+      p.catch(() => m.cache.delete(driver)); // a timeout / crash isn't cached: it's worth retrying
+      m.cache.set(driver, p);
+    }
+    return m.cache.get(driver);
+  }
+
+  async function run() {
+    const p = playerRef.current;
+    const m = mem.current;
+    p?.stop();
+    const my = ++m.runs;
+    const { code: src, lang, input: given0 } = cur.current;
+    // an input that was filled in for other code gets suggested again for this code
+    const driver = given0 === m.suggested && (src !== m.tracedCode || lang !== m.tracedLang) ? "" : given0;
+    setRunning(true);
+    setNote(null);
+    setStatus({
+      text:
+        lang === "cpp"
+          ? isWarm("cpp")
+            ? "Compiling…"
+            : "Loading the C++ compiler…"
+          : isWarm("python") || lang === "javascript"
+            ? "Running…"
+            : "Starting Python…",
+      err: false,
+    });
+    try {
+      // LeetCode test cases (pasted from the problem) become calls of the code's function, its values built into the nodes its
+      // parameters are (ListNode, TreeNode) from what the tracer reads in the code
+      let parsed = driver.trim() && lang !== "cpp" ? parseCases(driver) : null; // (C++'s input is C++: statements, the last the call)
+      let built = null,
+        chosen = null,
+        dropped = "";
+      if (parsed) {
+        const sig = await ask({ mode: "signature", lang, code: src, driver: "", text: "" });
+        if (my !== m.runs) return;
+        if (sig.error) throw new Error(sig.error);
+        built = testCalls(parsed, sig, lang as "python" | "javascript");
+        // other code was pasted: its test cases stay only if they're for the same function (the solution, fixed, pasted again)
+        if (!m.casesChecked && m.casesFn && (built.error || built.runs[0].fn !== m.casesFn)) {
+          dropped = `The test cases were for ${m.casesFn.replace(/^Solution\(\)\./, "")}, so they were cleared.`;
+          setInput("");
+          parsed = built = null;
+        } else if (built.error) throw new Error(built.error);
+        else {
+          setCaseAt(Math.min(cur.current.caseAt, built.runs.length - 1));
+          chosen = built.runs[cur.current.caseAt];
+          m.casesFn = chosen.fn;
+        }
+      }
+      m.casesChecked = true;
+      const given = chosen ? chosen.driver : dropped ? "" : driver;
+      // With several pasted cases, run every one (not just the open tab) so each tab shows whether that input passed (✓), gave a wrong
+      // answer (✗), or errored (⚠, with the message). Cases run one at a time (the worker is shared); results are cached, so switching
+      // tabs is free.
+      let r,
+        statuses = null;
+      if (built) {
+        const results = [];
+        for (const rn of built.runs) {
+          results.push(await tracedFor(lang, src, rn.driver));
+          if (my !== m.runs) return;
+        }
+        statuses = built.runs.map((rn, k) => caseStatus(rn, results[k]));
+        r = results[cur.current.caseAt];
+      } else {
+        r = await tracedFor(lang, src, given);
+        if (my !== m.runs) return; // a newer run started meanwhile
+      }
+      setCases({ list: built ? built.runs : [], statuses });
+      m.result = r;
+      setLanguage(r.lang || "python");
+      m.tracedCode = src;
+      m.tracedLang = lang;
+      setTracedCode(src);
+      setStatus(null);
+      if ((!driver.trim() || dropped) && r.driver) setInput((m.suggested = r.driver));
+      const who = r.guessed.includes("operations")
+        ? "These calls were"
+        : r.guessed.length
+          ? `The input for ${r.guessed.join(", ")} was`
+          : "This call was";
+      let said: ReactNode = r.script
+        ? "No input, so the code ran as a script."
+        : given.trim()
+          ? null
+          : `${who} picked automatically. Edit it to try your own, then press Run.`;
+      if (chosen) {
+        const n = chosen.call.split("\n").length;
+        said = (
+          <>
+            {chosen.label ? `${chosen.label}: ` : ""}ran{" "}
+            {chosen.design ? `the test case's ${n} calls` : <InlineCode>{clip(chosen.call, 140)}</InlineCode>}
+            {built.notes.map((x) => ` ${x}`).join("")}
+          </>
+        );
+      }
+      // which inputs errored or gave a wrong answer, named, so a glance says what to open
+      const bad = (statuses || [])
+        .map((s, k) => ({ s, label: built.runs[k].label || `Case ${k + 1}` }))
+        .filter((x) => x.s.cls === "err" || x.s.cls === "bad");
+      setNote(
+        said || bad.length || dropped ? (
+          <>
+            {dropped && `${dropped} `}
+            {said}
+            {bad.length > 0 && (
+              <span className="vz-casesum text-kumo-danger"> — {bad.map((x) => `${x.label} ${x.s.mark} ${x.s.detail}`).join("; ")}</span>
+            )}
+          </>
+        ) : null,
+      );
+      if (document.activeElement === editorRef.current) editorRef.current.blur(); // (Ctrl+Enter in the code: the keys step through the run again)
+      setShown({ result: r, picked: chosen });
+      if (!p.load(r, src.split("\n")))
+        setStatus({ text: r.error || "Nothing to show: the input didn't call any of the code's functions.", err: true });
+    } catch (e) {
+      if (my !== m.runs) return;
+      setStatus({ text: e.message, err: true });
+    } finally {
+      if (my === m.runs) setRunning(false);
+    }
+  }
+
+  // The run shown is of other code once the code is edited: it goes, until the next Run.
+  function clearRun() {
+    playerRef.current?.clear("The code changed: press Run (Ctrl+Enter) to trace it.");
+    mem.current.result = null;
+    setShown(null);
+    setNote(null);
+    setCases({ list: [], statuses: null });
+  }
+  function editCode(v: string) {
+    setCode(v);
+    setExample(""); // edited: no longer the example
+    if (mem.current.result && v !== mem.current.tracedCode) clearRun(); // (the run was of other code)
+  }
+  function load(ex: Example) {
+    setCaseAt(0);
+    setCode(ex.code);
+    setInput(ex.input);
+    setLang(ex.lang);
+    mem.current.suggested = null;
+    setExample(String(examples.indexOf(ex)));
+    run();
+  }
+  const editKeys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      run();
+    } else if (e.key === "Tab" && !e.shiftKey && e.currentTarget === editorRef.current) {
+      e.preventDefault();
+      document.execCommand("insertText", false, "    "); // (keeps undo working; Esc then Tab leaves the editor)
+    } else if (e.key === "Escape") e.currentTarget.blur();
+  };
+
+  // Pasting. Code pasted over all of the code (or into an empty editor) loses the indentation it brings along and switches the language;
+  // test cases pasted over all of the input run. ⌘V / Ctrl+V anywhere else in the page does the right one of these and runs.
+  const whole = (box: HTMLTextAreaElement) => !box.value.trim() || (box.selectionStart === 0 && box.selectionEnd === box.value.length);
+  function newCode(text: string) {
+    setLang(detectLanguage(text));
+    if (parseCases(cur.current.input))
+      mem.current.casesChecked = false; // (kept if they're for the same function: see run())
+    else {
+      setInput(""); // a call written for other code
+      mem.current.suggested = null;
+    }
+    setExample("");
+    setCaseAt(0);
+  }
+  function newCases(box: HTMLTextAreaElement, text: string) {
+    box.focus();
+    document.execCommand("insertText", false, text.trim()); // (keeps undo)
+    setCaseAt(0);
+  }
+  function pasteCode(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const text = e.clipboardData?.getData("text/plain") || "";
+    if (!text.trim() || !whole(e.currentTarget)) return;
+    e.preventDefault();
+    if (parseCases(text)) {
+      // test cases, not code: they go to the input
+      inputRef.current.select();
+      newCases(inputRef.current, text);
+      return void run();
+    }
+    document.execCommand("insertText", false, clean(text));
+    newCode(text);
+  }
+  function pasteInput(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const text = e.clipboardData?.getData("text/plain") || "";
+    if (!whole(e.currentTarget) || !parseCases(text)) return;
+    e.preventDefault();
+    newCases(e.currentTarget, text);
+    run();
+  }
+  // (the handlers read refs and stable setters only, so the first render's ones stay right)
+  const handlers = useRef({ run, newCode });
+  handlers.current = { run, newCode };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("textarea, input, select, [contenteditable]")) return;
+      const text = e.clipboardData?.getData("text/plain") || "";
+      if (!text.trim()) return;
+      e.preventDefault();
+      if (parseCases(text)) {
+        setInput(text.trim());
+        setCaseAt(0);
+      } else {
+        setCode(clean(text));
+        handlers.current.newCode(text);
+      }
+      handlers.current.run();
+    };
+    // the keys that move through the run: not while typing, nor in a menu, a list or the tabs (they use the arrows themselves)
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as Element;
+      if (t.closest?.("textarea, input, select, [contenteditable], [role=menu], [role=listbox], [role=combobox], [role=tablist]")) return;
+      if (e.key === " " && t.closest?.("button")) return; // (a focused button already handles its own keys)
+      playerRef.current?.key(e);
+    };
+    document.addEventListener("paste", onPaste);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("paste", onPaste);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!player) return;
+    onReady?.({
+      take(src, driver = "", lang = src == null ? "python" : detectLanguage(src)) {
+        if (src == null) return load(examples[0]);
+        if (!driver && parseCases(src)) {
+          // test cases selected on a problem's page: run on the code that's here
+          setInput(src.trim());
+          setCaseAt(0);
+          return void handlers.current.run();
+        }
+        setCode(clean(src));
+        setInput(driver);
+        setLang(lang);
+        mem.current.suggested = null;
+        setExample("");
+        handlers.current.run();
+      },
+      now: () => ({ ...cur.current }),
+    });
+    // (once, when the player is there)
+  }, [player]);
+
+  // the examples, by group, for the picker
+  const groups = useMemo(() => {
+    const g = new Map<string, { ex: Example; n: number }[]>();
+    examples.forEach((ex, n) => g.set(ex.group, [...(g.get(ex.group) || []), { ex, n }]));
+    return [...g];
+  }, [examples]);
+  const titles = useMemo(() => Object.fromEntries(examples.map((ex, n) => [String(n), ex.title])), [examples]);
+
+  const fresh = tracedCode !== null && code === tracedCode && view.frames > 0;
+  const edited = tracedCode !== null && code !== tracedCode;
+  const inputRows = Math.min(8, Math.max(2, input.split("\n").length));
+  return (
+    <div ref={rootRef} className="vz flex h-full min-h-0 flex-col bg-kumo-canvas text-base text-kumo-default">
+      <header className="vz-top flex items-center gap-3 border-b border-kumo-line bg-kumo-base px-4 py-2.5">
+        <Text variant="heading" as="h1">
+          Visualiza
+        </Text>
+        <span className="vz-tagline min-w-0 flex-1 truncate text-kumo-subtle max-[860px]:hidden">{tagline}</span>
+        <div className="ml-auto flex min-w-0 items-center gap-1">
+          <Select
+            id="examples"
+            aria-label="Examples"
+            className="vz-pick max-w-[46vw]"
+            value={example}
+            placeholder="Your code"
+            items={titles}
+            renderValue={(v: string) => titles[v]}
+            onValueChange={(v: string) => v != null && v !== "" && load(examples[+v])}
+          >
+            {groups.map(([group, list]) => (
+              <Select.Group key={group}>
+                <Select.GroupLabel>{group}</Select.GroupLabel>
+                {list.map(({ ex, n }) => (
+                  <Select.Option key={n} value={String(n)} className={`vz-option vz-option-${n}`}>
+                    {ex.title}
+                  </Select.Option>
+                ))}
+              </Select.Group>
+            ))}
+          </Select>
+          {onOpenTab && (
+            <IconButton id="tab" label="Open in a tab" tip="Open in a tab (more room)" icon={ArrowSquareOutIcon} onClick={onOpenTab} />
+          )}
+        </div>
+      </header>
+
+      <div className="vz-body grid min-h-0 flex-1 grid-cols-[minmax(340px,5fr)_7fr] max-[860px]:flex max-[860px]:flex-col max-[860px]:overflow-auto">
+        <section
+          className="vz-left flex min-w-0 flex-col gap-3 overflow-auto border-r border-kumo-hairline px-4 py-3 max-[860px]:max-h-[44%] max-[860px]:flex-[0_1_auto] max-[860px]:border-r-0 max-[860px]:border-b"
+          aria-label="Code and input"
+        >
+          <div className="vz-head flex min-h-9 items-center gap-2">
+            <Select
+              id="vz-lang"
+              aria-label="Language"
+              className="vz-lang"
+              value={lang}
+              items={LANGS}
+              onValueChange={(v: string) => v && setLang(v)}
+            >
+              {Object.entries(LANGS).map(([value, label]) => (
+                <Select.Option key={value} value={value} className={`vz-option vz-option-${value}`}>
+                  {label}
+                </Select.Option>
+              ))}
+            </Select>
+            {edited && (
+              <span className="ml-auto">
+                <EditedBadge />
+              </span>
+            )}
+          </div>
+          <div className="flex min-h-[200px] flex-[1_1_0] flex-col max-[860px]:min-h-20 max-[860px]:flex-[0_1_auto]">
+            <CodeEditor
+              value={code}
+              onChange={editCode}
+              onKeyDown={editKeys}
+              onPaste={pasteCode}
+              editorRef={editorRef}
+              marks={{ fresh, line: view.line, err: view.err, cause: view.cause, at: view.at }}
+              hoverLine={hoverLine}
+              onLineClick={(line) => player?.jumpToLine(line)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="vz-input">Input</Label>
+            <div className="vz-inrow flex items-start gap-2">
+              <InputArea
+                id="vz-input"
+                ref={inputRef}
+                className="vz-input min-w-0 flex-1 font-mono text-sm"
+                spellCheck={false}
+                rows={inputRows}
+                aria-label="Input: the call to run"
+                placeholder="A call, like fib(5), or LeetCode test cases pasted from the problem (nums = [2,7,11,15], target = 9) or its Testcase tab. Leave empty to run a script, or for a suggested call."
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setCaseAt(0);
+                }}
+                onKeyDown={editKeys}
+                onPaste={pasteInput}
+              />
+              <Button
+                variant="primary"
+                className="vz-run"
+                loading={running}
+                disabled={running}
+                title="Run (Ctrl+Enter)"
+                onClick={() => run()}
+              >
+                Run
+              </Button>
+            </div>
+          </div>
+          {cases.list.length > 1 && (
+            <PointerTabs
+              className="vz-cases"
+              variant="segmented"
+              label="Test case"
+              value={String(caseAt)}
+              onValueChange={(v) => {
+                setCaseAt(Number(v));
+                run();
+              }}
+              tabs={cases.list.map((c, k) => {
+                const st = cases.statuses?.[k];
+                return {
+                  value: String(k),
+                  className: cn("vz-case", st?.cls),
+                  label: (
+                    <span title={st?.detail ? `${c.call}\n${st.detail}` : c.call}>
+                      {c.label}
+                      {st?.mark && (
+                        <span
+                          className={cn(
+                            st.cls === "ok" && "text-kumo-success",
+                            st.cls === "bad" && "text-kumo-danger",
+                            st.cls === "err" && "text-kumo-warning",
+                          )}
+                        >{` ${st.mark}`}</span>
+                      )}
+                    </span>
+                  ),
+                };
+              })}
+            />
+          )}
+          <p className="vz-note text-kumo-subtle empty:hidden">{note}</p>
+          <div className={cn("vz-status", status?.err && "err")} aria-live="polite">
+            {status &&
+              (status.err ? (
+                <Banner variant="error" icon={<WarningCircleIcon weight="fill" />}>
+                  {status.text}
+                </Banner>
+              ) : (
+                <div className="flex items-start gap-2 text-kumo-subtle">
+                  <span className="flex h-lh items-center">
+                    <Loader size="sm" />
+                  </span>
+                  {status.text}
+                </div>
+              ))}
+          </div>
+        </section>
+
+        <section
+          ref={rightRef}
+          className="vz-right group/right flex min-w-0 flex-col gap-3 overflow-auto px-4 py-3 max-[860px]:min-h-[360px] max-[860px]:flex-[1_1_0]"
+          aria-label="What the program does"
+        >
+          <PointerTabs
+            className="vz-tabs self-start"
+            variant="segmented"
+            label="Picture"
+            value={view.tab}
+            onValueChange={(v) => player?.show(v as "data" | "outline")}
+            tabs={[
+              { value: "data", label: "Data", className: "vz-tab" },
+              { value: "outline", label: "Code tree", className: "vz-tab" },
+            ]}
+          />
+          <Caption ref={captionRef} view={view} />
+          <div ref={varBarRef} className="vz-varbar" aria-label="Variables" />
+          <div
+            ref={treePaneRef}
+            className="vz-pane vz-calls group-data-[split=true]/right:h-[clamp(200px,42vh,440px)] group-data-[split=true]/right:flex-none max-[860px]:group-data-[split=true]/right:h-[30vh]"
+          >
+            <p className="vz-csum mb-1.5 text-kumo-subtle empty:hidden">{view.callSum}</p>
+            <div ref={callsRef} />
+          </div>
+          <div ref={outlineRef} className="vz-pane" />
+          <div ref={stageRef} className="vz-stage" />
+          <Output view={view} result={shown?.result} picked={shown?.picked} />
+        </section>
+      </div>
+
+      <Controls player={player} view={view} />
+    </div>
+  );
+}

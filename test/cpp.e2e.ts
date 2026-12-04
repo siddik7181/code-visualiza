@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { fill, lang, pick } from "./ui.ts";
 import { EXAMPLES } from "../extension/examples.js";
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -36,7 +37,7 @@ const openPanel = async () => {
 };
 /** @param {import("puppeteer-core").Page} page */
 const state = async (page) => ({
-  lang: await page.$eval("select.vz-lang", (e) => e.value),
+  lang: await lang(page),
   status: await page.$eval(".vz-status", (e) => e.textContent),
   count: await page.$eval(".vz-count", (e) => e.textContent),
   out: await page.$eval(".vz-out", (e) => e.textContent),
@@ -56,7 +57,7 @@ describe("C++ in the extension in Chrome", { skip: !existsSync(CHROME) && `no Ch
 
   test("a C++ example is compiled and replayed: the grammar and Clang load under the extension's CSP", async () => {
     const page = await openPanel();
-    await page.select("#examples", String(EXAMPLES.findIndex((e) => e.lang === "cpp" && e.title === "Reverse a linked list")));
+    await pick(page, "examples", String(EXAMPLES.findIndex((e) => e.lang === "cpp" && e.title === "Reverse a linked list")));
     await idle(page);
     const v = await state(page);
     assert.deepEqual([v.lang, v.status], ["cpp", ""]);
@@ -89,10 +90,9 @@ describe("C++ in the extension in Chrome", { skip: !existsSync(CHROME) && `no Ch
 
   test("a compile error is said in the panel, with its line", async () => {
     const page = await openPanel();
-    await page.select("select.vz-lang", "cpp");
-    if (await page.$("button.vz-edit:not([hidden])")) await page.click("button.vz-edit");
-    await page.$eval("textarea.vz-editor", (e, v) => (e.value = v), "int main() {\n    int x = ;\n    return x;\n}");
-    await page.$eval("textarea.vz-input", (e) => (e.value = ""));
+    await pick(page, "vz-lang", "cpp");
+    await fill(page, "textarea.vz-editor", "int main() {\n    int x = ;\n    return x;\n}");
+    await fill(page, "textarea.vz-input", "");
     await page.click(".vz-run");
     await idle(page);
     assert.match((await state(page)).status, /^line 2: expected expression/);
