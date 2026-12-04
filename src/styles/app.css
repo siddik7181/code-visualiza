@@ -184,25 +184,57 @@
     flex: 1 1 0;
     min-height: 260px;
     overflow: auto;
+    overscroll-behavior: contain;
     padding: 10px 12px;
     border-radius: var(--radius-lg);
     background: var(--color-kumo-base);
     box-shadow: 0 0 0 1px var(--color-kumo-hairline);
     scroll-behavior: smooth;
   }
-  /* the call tree with the data under it: the tree gets the larger share of the column (it's a size container, so cqh is its height),
-     and can be dragged taller or shorter */
+  /* The call tree with the data under it. The column is a size container (cqh is its height), so it never scrolls itself: the caption
+     keeps its place, the tree is as tall as it needs up to a share of the column, and the data gets the rest. When the column is short
+     the tree gives way first (down to a few rows; it scrolls, keeping the current call in view). The divider under the tree sets its
+     height instead (--vz-tree-h, remembered), and still gives way to the data on a short column. */
   .vz-right {
     container-type: size;
   }
   .vz-right[data-split="true"] > .vz-pane {
-    flex: none;
-    height: clamp(200px, 55cqh, 600px);
-    min-height: 140px;
-    resize: vertical;
+    flex: 0 1 auto;
+    max-height: clamp(160px, 45cqh, 560px);
+    min-height: min(104px, 30cqh);
+  }
+  .vz-right[data-split="true"][data-tree-h] > .vz-pane {
+    height: var(--vz-tree-h);
+    max-height: none;
   }
   .vz-right[data-split="true"] > .vz-stage {
-    min-height: 160px;
+    min-height: min(160px, 40cqh);
+  }
+  /* (the divider sits in the column's 12px gaps, across the column's 16px padding) */
+  .vz-right > .vz-split-y {
+    margin-block: -4px;
+  }
+
+  /* ---------------------------------------------------------------- the column's states */
+  /* No run to show (none yet, the code changed, the run failed, the first run loading): what's going on, in the middle of the column */
+  .vz-right[data-empty] > .vz-now {
+    flex: 1 1 auto;
+    display: grid;
+    place-content: center;
+    border-bottom: 0;
+    text-align: center;
+  }
+  .vz-right[data-empty] > :not(.vz-now) {
+    display: none;
+  }
+  /* A run being made while the last one shows: its pictures step back until the new one replaces them (after a moment, so a quick run
+     doesn't flicker) */
+  .vz-right > * {
+    transition: opacity 160ms;
+  }
+  .vz-right[data-busy] > * {
+    opacity: 0.45;
+    transition-delay: 180ms;
   }
   /* the variables close the column's top (its border is theirs) */
   .vz-now > .vz-varbar {
