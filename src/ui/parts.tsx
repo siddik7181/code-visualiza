@@ -5,12 +5,14 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
-import { Pagination } from "@cloudflare/kumo/components/pagination";
+import { InputGroup } from "@cloudflare/kumo/components/input-group";
 import { Slider } from "@cloudflare/kumo/components/slider";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Tooltip } from "@cloudflare/kumo/components/tooltip";
 import { cn } from "@cloudflare/kumo/utils";
 import {
+  CaretLeftIcon,
+  CaretRightIcon,
   DotsThreeIcon,
   MonitorIcon,
   MoonIcon,
@@ -326,37 +328,54 @@ const Item = ({ label, keys, onClick }: { label: string; keys: string; onClick: 
     <DropdownMenu.Shortcut>{keys}</DropdownMenu.Shortcut>
   </DropdownMenu.Item>
 );
-/** The steps as pages: back and next. */
-const STEP_LABELS = { navigation: "Steps", previousPage: "Back (←)", nextPage: "Next (→)" };
-/** Play, back and next, where the run is, the timeline, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
+/** Back, play and next, where the run is, the timeline, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
 export function Controls({ player, view }: { player: Player | null; view: PlayerView }) {
   const none = !view.frames;
   // the count as wide as this run's longest, so the timeline doesn't shift as it grows
   const digits = String(view.frames || 0).length;
   return (
-    <footer
-      style={{ "--vz-count": `${digits * 2 + 3}ch` } as React.CSSProperties}
-      className="vz-controls flex items-center gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2 max-[860px]:flex-wrap"
-    >
-      <IconButton
-        label="Play / pause (space)"
-        icon={view.playing ? PauseIcon : PlayIcon}
-        disabled={none}
-        onClick={() => player?.toggle()}
-      />
-      <Pagination
-        className="vz-steps w-auto shrink-0"
-        page={view.at + 1}
-        perPage={1}
-        totalCount={view.frames}
-        setPage={(p) => player?.goFrame(p - 1)}
-        labels={STEP_LABELS}
+    <footer className="vz-controls flex items-center gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2 max-[860px]:flex-wrap">
+      <nav aria-label="Steps" className="vz-steps shrink-0">
+        {/* (the buttons straight in the group, so it joins them into one bar; their names and keys in tooltips over them) */}
+        <InputGroup>
+          <InputGroup.Button
+            variant="secondary"
+            aria-label="Back (←)"
+            tooltip="Back (←)"
+            tooltipSide="top"
+            disabled={none || view.at <= 0}
+            onClick={() => player?.goFrame(view.at - 1)}
+          >
+            <CaretLeftIcon size={16} weight="bold" />
+          </InputGroup.Button>
+          <InputGroup.Button
+            variant="secondary"
+            aria-label="Play / pause (space)"
+            tooltip="Play / pause (space)"
+            tooltipSide="top"
+            disabled={none}
+            onClick={() => player?.toggle()}
+          >
+            {view.playing ? <PauseIcon size={16} weight="bold" /> : <PlayIcon size={16} weight="bold" />}
+          </InputGroup.Button>
+          <InputGroup.Button
+            variant="secondary"
+            aria-label="Next (→)"
+            tooltip="Next (→)"
+            tooltipSide="top"
+            disabled={none || view.at >= view.frames - 1}
+            onClick={() => player?.goFrame(view.at + 1)}
+          >
+            <CaretRightIcon size={16} weight="bold" />
+          </InputGroup.Button>
+        </InputGroup>
+      </nav>
+      <span
+        className="vz-count mx-1.5 shrink-0 font-mono text-sm text-kumo-subtle tabular-nums empty:hidden"
+        style={{ minWidth: `${digits * 2 + 3}ch` }}
       >
-        <Pagination.Controls controls="simple" className="grow-0" />
-        <Pagination.Info className="vz-count mx-1.5 min-w-(--vz-count) font-mono whitespace-nowrap tabular-nums empty:hidden">
-          {({ page, totalCount }) => (totalCount ? `${page} / ${totalCount}` : "")}
-        </Pagination.Info>
-      </Pagination>
+        {view.frames ? `${view.at + 1} / ${view.frames}` : ""}
+      </span>
       <Timeline player={player} view={view} />
       <DropdownMenu>
         <DropdownMenu.Trigger
