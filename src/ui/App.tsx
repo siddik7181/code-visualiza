@@ -122,9 +122,10 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
 
   // the player, drawing in the boxes below
   const rootRef = useRef<HTMLDivElement>(null);
-  // the dividers' sizes: the left column's width, and the code box's height (null: the page's own)
+  // the dividers' sizes: the left column's width, the code box's height and the call tree's height (null: the page's own)
   const [leftW, setLeftW] = useStoredSize("visualiza-left-width");
   const [codeH, setCodeH] = useStoredSize("visualiza-code-height");
+  const [treeH, setTreeH] = useStoredSize("visualiza-tree-height");
   const bodyRef = useRef<HTMLDivElement>(null);
   const leftRef = useRef<HTMLElement>(null);
   const codeBoxRef = useRef<HTMLDivElement>(null);
@@ -289,6 +290,10 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
         setStatus({ text: r.error || "Nothing to show: the input didn't call any of the code's functions.", err: true });
     } catch (e) {
       if (my !== m.runs) return;
+      // the run shown was of another input (or code): it goes, so the pictures never show a run the error isn't about
+      p?.clear(null);
+      m.result = null;
+      setShown(null);
       setStatus({ text: e.message, err: true });
     } finally {
       if (my === m.runs) setRunning(false);
@@ -388,7 +393,8 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
     };
     // the keys that move through the run: not while typing, nor in a menu, a list or the tabs (they use the arrows themselves)
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+      if (e.defaultPrevented) return; // (a control used the key: a divider's arrows, the timeline's)
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         return void handlers.current.run();
       }
@@ -649,21 +655,35 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
 
         <section
           ref={rightRef}
-          className="vz-right flex min-w-0 flex-col gap-3 overflow-auto px-4 pb-3 max-[860px]:min-h-[360px] max-[860px]:flex-[1_1_0]"
+          className="vz-right flex min-w-0 flex-col gap-3 overflow-auto px-4 pb-3 max-[860px]:min-h-[400px] max-[860px]:flex-[1_1_0]"
           aria-label="What the program does"
+          aria-busy={running}
+          // (a run being made while the last one shows: its pictures step back until the new one is in)
+          data-busy={running && view.frames > 0 ? "" : undefined}
+          data-tree-h={treeH ? "" : undefined}
+          style={treeH ? ({ "--vz-tree-h": `${treeH}px` } as React.CSSProperties) : undefined}
         >
-          {/* where the run is: stays at the top of the column while the pictures under it scroll */}
+          {/* where the run is: stays at the top of the column while the pictures under it scroll (with no run: why, in the middle) */}
           <div
             ref={captionRef}
             className="vz-now sticky top-0 z-10 -mx-4 grid gap-2 border-b border-kumo-line bg-kumo-canvas px-4 pt-3 pb-2"
           >
-            <Caption view={view} />
+            <Caption view={view} running={running} status={status} />
             <div ref={varBarRef} className="vz-varbar" aria-label="Variables" />
           </div>
           <div ref={treePaneRef} className="vz-pane vz-calls">
             <p className="vz-csum mb-1.5 text-kumo-subtle empty:hidden">{view.callSum}</p>
             <div ref={callsRef} />
           </div>
+          {view.recursive && (
+            <Splitter
+              axis="y"
+              label="Resize the call tree and the data"
+              get={() => treePaneRef.current?.offsetHeight ?? 0}
+              set={(px) => setTreeH(Math.max(96, Math.min(px, (rightRef.current?.clientHeight ?? 800) - 220)))}
+              onReset={() => setTreeH(null)}
+            />
+          )}
           <div ref={stageRef} className="vz-stage" />
         </section>
       </div>

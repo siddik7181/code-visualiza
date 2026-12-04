@@ -20,6 +20,8 @@ import {
   PauseIcon,
   PlayIcon,
   SunIcon,
+  TreeStructureIcon,
+  WarningCircleIcon,
   WarningIcon,
   type Icon,
 } from "@phosphor-icons/react";
@@ -229,23 +231,41 @@ export const Say = ({ parts }: { parts: Part[] }) => (
     )}
   </>
 );
-/** Where the run is, one sentence for the line that just ran, and (for some lines) notes under it. It keeps the most room it has needed,
- * so the pictures under it don't move from one step to the next (until the next run, or another width). */
-export const Caption = forwardRef(function Caption({ view }: { view: PlayerView }, ref: Ref<HTMLDivElement>) {
+/** How many of the last steps shown the caption keeps room for: stepping back and forth nearby, nothing under it moves; after a long
+ * stretch of shorter captions (or a jump far along the run) it gives back the room a tall one needed. */
+const CAPTION_HOLD = 12;
+/** Where the run is, one sentence for the line that just ran, and (for some lines) notes under it. It keeps the most room the last steps
+ * needed, so the pictures under it don't move from one step to the next (and a rare tall caption doesn't leave a gap for the rest of the
+ * run). With no run to show, it says why instead, in the middle of the column: the run being made, the code changed since, or a run that
+ * couldn't start (its reason is under the input). */
+export const Caption = forwardRef(function Caption(
+  { view, running = false, status = null }: { view: PlayerView; running?: boolean; status?: { text: string; err: boolean } | null },
+  ref: Ref<HTMLDivElement>,
+) {
   const own = useRef<HTMLDivElement>(null);
-  const room = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
+  const held = useRef<{ at: number; needs: number[] }>({ at: -1, needs: [] });
   useLayoutEffect(() => {
-    room.current = 0;
+    held.current = { at: -1, needs: [] };
     if (own.current) own.current.style.minHeight = "";
   }, [view.epoch]);
   useLayoutEffect(() => {
-    const el = own.current;
-    if (!el || !view.frames) return;
-    const need = el.offsetHeight;
-    if (need > room.current) {
-      room.current = need;
-      el.style.minHeight = `${need}px`;
+    const el = own.current,
+      inner = body.current;
+    if (!el) return;
+    if (!view.frames || !inner) {
+      el.style.minHeight = "";
+      return;
     }
+    // (the words' own height, measured inside the box that's held open, so nothing has to be let go to measure it)
+    const need = inner.offsetHeight,
+      h = held.current;
+    if (view.at !== h.at) {
+      h.needs.push(need);
+      if (h.needs.length > CAPTION_HOLD) h.needs.shift();
+      h.at = view.at;
+    } else h.needs[h.needs.length - 1] = Math.max(need, h.needs.at(-1));
+    el.style.minHeight = `${Math.max(...h.needs)}px`;
   });
   const setRefs = (el: HTMLDivElement) => {
     own.current = el;
@@ -253,9 +273,9 @@ export const Caption = forwardRef(function Caption({ view }: { view: PlayerView 
     else if (ref) ref.current = el;
   };
   return (
-    <div ref={setRefs} className="vz-caption grid content-start gap-1" aria-live="polite">
+    <div ref={setRefs} className="vz-caption grid content-start" aria-live="polite">
       {view.frames ? (
-        <>
+        <div ref={body} className="grid content-start gap-1">
           <Text variant="secondary" truncate>
             <span className="vz-where">{view.where || " "}</span>
           </Text>
@@ -271,15 +291,40 @@ export const Caption = forwardRef(function Caption({ view }: { view: PlayerView 
               </span>
             </Text>
           ))}
-        </>
-      ) : view.hint ? (
-        <Text variant="secondary">
-          <span className="vz-hint">{view.hint}</span>
-        </Text>
-      ) : null}
+        </div>
+      ) : (
+        <Empty view={view} running={running} status={status} />
+      )}
     </div>
   );
 });
+/** No run to show: the run being made (the first of a language loads its engine), a run that couldn't start, the code changed since the
+ * last one, or none yet. */
+function Empty({ view, running, status }: { view: PlayerView; running: boolean; status: { text: string; err: boolean } | null }) {
+  if (running)
+    return (
+      <div className="vz-empty-state vz-hint" role="status">
+        <Loader size="sm" />
+        <span>{status && !status.err ? status.text : "Running…"}</span>
+      </div>
+    );
+  if (status?.err)
+    return (
+      <div className="vz-empty-state err vz-hint">
+        <WarningCircleIcon size={24} weight="duotone" />
+        <Text variant="heading" as="h2">
+          Nothing to show
+        </Text>
+        <span>The code didn't run, so there are no steps to replay. The reason is under the input.</span>
+      </div>
+    );
+  return (
+    <div className="vz-empty-state vz-hint">
+      <TreeStructureIcon size={24} weight="duotone" />
+      <span>{view.hint || `Press play (${RUN_KEY_TEXT}) to run the code and replay it here, step by step.`}</span>
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------- output
 type Picked = { label?: string; call: string; expected?: string; design?: boolean } | null;

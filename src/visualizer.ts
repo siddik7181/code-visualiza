@@ -857,13 +857,22 @@ class DictView {
   el: HTMLElement;
   rows: Map<string, HTMLElement>;
   prev: Map<string, string>;
+  keyWidth: number;
   constructor() {
     this.el = el("div", "vz-dict");
     this.rows = new Map();
     this.prev = new Map(); // previous key-value pairs
+    this.keyWidth = 0;
   }
   update(pairs, hot, animate, missing = [], hotVars = []) {
     this.el.querySelectorAll(":scope > .miss").forEach((e) => e.remove());
+    // one key column for all the rows, as wide as the longest key (up to 16 characters; a longer one is cut short, its tooltip has it):
+    // it only grows, so the values don't move as keys come and go
+    const widest = Math.min(16, Math.max(0, ...pairs.map(([k]) => k.length), ...missing.map((k) => String(k).length)));
+    if (widest > this.keyWidth) {
+      this.keyWidth = widest;
+      this.el.style.setProperty("--vz-kw", `${widest}ch`);
+    }
     const seen = new Set();
     // map hot keys to their variable names
     const keyToVars = new Map();
@@ -876,6 +885,7 @@ class DictView {
       if (!row) {
         row = el("div", "vz-kv");
         row.append(el("span", "vz-k", k), el("span", "vz-val"));
+        if (k.length > 16) (row.firstChild as HTMLElement).title = k;
         if (animate) row.classList.add("enter");
         this.rows.set(k, row);
       }
@@ -1927,14 +1937,19 @@ class CallTreeView {
       path?.classList.toggle("live", live.has(n.id));
       if (n.id === cur) curEl = b;
     }
-    // keep the current call in view
-    const pane = this.el.parentElement;
-    if (curEl && pane) {
-      const x = this.el.offsetLeft + curEl.offsetLeft + curEl.offsetWidth / 2,
-        y = this.el.offsetTop + curEl.offsetTop + curEl.offsetHeight / 2;
-      if (x < pane.scrollLeft || x > pane.scrollLeft + pane.clientWidth || y < pane.scrollTop || y > pane.scrollTop + pane.clientHeight)
-        pane.scrollTo({ left: x - pane.clientWidth / 2, top: y - pane.clientHeight / 2 });
-    }
+    if (curEl) this.keepInView(curEl);
+  }
+  /** Scrolls the tree's pane (the box that scrolls, not the tree's own wrapper) so all of the current call shows, with some room around
+   * it: nothing when it already does, else the call comes to the middle (so its caller and its calls show too). */
+  keepInView(node: HTMLElement) {
+    const pane = (this.el.closest(".vz-pane") as HTMLElement | null) || this.el.parentElement;
+    if (!pane?.clientHeight) return; // (hidden)
+    const p = pane.getBoundingClientRect(),
+      r = node.getBoundingClientRect(),
+      pad = 12;
+    const shows = r.left >= p.left + pad && r.right <= p.right - pad && r.top >= p.top + pad && r.bottom <= p.bottom - pad;
+    if (shows) return;
+    pane.scrollBy({ left: (r.left + r.right) / 2 - (p.left + p.right) / 2, top: (r.top + r.bottom) / 2 - (p.top + p.bottom) / 2 });
   }
 }
 
@@ -2109,7 +2124,8 @@ export const EMPTY_VIEW: PlayerView = {
 export interface PlayerEls {
   /** the app's root (.vz): the animations' speed (--vz-dur) is set on it */
   root: HTMLElement;
-  /** the column the pictures are in (scrolls on a narrow screen); data-split is set on it while the call tree shows over the data */
+  /** the column the pictures are in; data-split is set on it while the call tree shows over the data, and data-empty while there's no run
+   * to show (the page puts what's going on in the caption's place) */
   right: HTMLElement;
   /** the top of the column that stays put over the pictures (the caption, the picture switch, the variables): scrolling a picture into
    * view leaves room for it */
@@ -2184,11 +2200,17 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     emit();
   });
   resized.observe(right);
+  // one step's animation time, for the speed (--vz-dur on the host); 0 while the steps come faster than it (a key held down, the
+  // timeline dragged), so the pictures keep up instead of trailing behind
+  const durFor = (v: number) => `${Math.round(320 / v)}ms`;
+  let lastMove = 0,
+    rapid = false,
+    calm = null;
   right.addEventListener("mouseover", linkOn);
   right.addEventListener("focusin", linkOn);
   right.addEventListener("mouseout", linkOff);
   right.addEventListener("focusout", linkOff);
-  host.style.setProperty("--vz-dur", "320ms");
+  host.style.setProperty("--vz-dur", durFor(1));
   const steps = () => (result ? result.steps : []);
   const currentStep = () => steps()[i];
   // A bigger move, over the frames: step over (the next line of this call or its caller: the calls the line makes are skipped), back
@@ -2229,10 +2251,12 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     e.preventDefault();
     return true;
   }
-  // the call tree shows over the data while the code recurses
+  // the call tree shows over the data while the code recurses; with no run, the column shows the page's word on why (data-empty). Both
+  // are set before drawing, so the boxes have their size when the pictures are measured.
   function layout() {
     treePane.hidden = !recursive;
     right.dataset.split = String(recursive);
+    right.toggleAttribute("data-empty", !story.frames.length);
     if (story.frames.length) draw(false);
     else emit();
   }
@@ -2248,6 +2272,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     freeRoom();
     callSum = "";
     hint = why;
+    right.toggleAttribute("data-empty", true);
     emit();
   }
   function jumpToLine(line) {
@@ -2281,7 +2306,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   }
   function setSpeed(v: number) {
     speed = v;
-    host.style.setProperty("--vz-dur", `${Math.round(320 / speed)}ms`);
+    if (!rapid) host.style.setProperty("--vz-dur", durFor(speed));
     if (playing) schedule();
     emit();
   }
@@ -2298,13 +2323,25 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     const fs = story.frames;
     if (!fs.length) return;
     k = Math.max(0, Math.min(fs.length - 1, k));
-    const animate = Math.abs(k - fk) === 1 || k === fk;
+    // steps faster than an animation (a key held down, the timeline dragged): drawn without animating until they slow down
+    const now = performance.now();
+    if (fromUser && now - lastMove < 140) {
+      if (!rapid) host.style.setProperty("--vz-dur", "0ms");
+      rapid = true;
+      clearTimeout(calm);
+      calm = setTimeout(() => {
+        rapid = false;
+        host.style.setProperty("--vz-dur", durFor(speed));
+      }, 220);
+    }
+    lastMove = now;
+    const animate = !rapid && (Math.abs(k - fk) === 1 || k === fk);
     const forward = k === fk + 1;
     if (fromUser && playing && !forward) stop();
     fk = k;
     i = fs[k].i;
     draw(animate);
-    if (forward && !reduced.matches) fly();
+    if (forward && animate && !reduced.matches) fly();
   }
   // to step n (a call in the call tree): its frame, else the next one after it (or before it, going back)
   function go(n) {
@@ -2354,12 +2391,14 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   // Boxes only grow while stepping, so nothing moves under the reader's eye from one step to the next: the variables and each picture
   // keep the most room they've needed (until the next run, or a change of the column's width). (The page does the same for the caption.)
   function holdRoom() {
-    for (const el of [varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[]) {
-      const need = el.offsetHeight;
-      if (need <= (room.get(el) || 0)) continue;
-      room.set(el, need);
-      el.style.minHeight = `${need}px`;
-    }
+    // (every height read first, then the boxes that grew written: reading after each write would lay the page out once per picture)
+    const boxes = [varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[];
+    const needs = boxes.map((el) => el.offsetHeight);
+    boxes.forEach((el, k) => {
+      if (needs[k] <= (room.get(el) || 0)) return;
+      room.set(el, needs[k]);
+      el.style.minHeight = `${needs[k]}px`;
+    });
   }
   function freeRoom() {
     room = new WeakMap();
@@ -2369,6 +2408,11 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   // What the line touched stays in view without scrolling by hand: each of the current call's pictures scrolls its own box to the cells
   // the line touched (or else where its variables point), and the pictures' box to the picture the line touched.
   function keepInView() {
+    // the variables row, when it has more than it shows: the ones the line changed or compared
+    if (varBar.scrollHeight > varBar.clientHeight + 1) {
+      const hot = [...varBar.querySelectorAll(".vz-var:is(.wr, .cmp)")];
+      if (hot.length) bring(varBar, hot);
+    }
     const top = stage.querySelector(".vz-frame.top");
     if (!top) return;
     let first = null;
@@ -3116,8 +3160,9 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       }
       item.wrap.classList.toggle("active", hasActivity);
       // size class for responsive layout: big structures span full width, small ones can sit side by side
+      const cells = typeof v === "string" ? v.length : (o?.v?.length ?? 0);
       const sizeCls =
-        ["graph", "grid", "nodes", "heap", "intervals"].includes(kind) || (kind === "array" && o && o.v && o.v.length > 12)
+        ["graph", "grid", "nodes", "heap", "intervals"].includes(kind) || (["array", "chars", "queue"].includes(kind) && cells > 12)
           ? "vz-big"
           : "vz-small";
       item.wrap.classList.toggle("vz-big", sizeCls === "vz-big");
@@ -3203,15 +3248,17 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
         fe.chips.set(name, c);
       }
       c.classList.remove("gone");
-      c.title = "";
-      const text = asChip.has(name) ? clip(fmt(v, heap), 28) : fmt(v, heap);
+      // a long value (a long string, a big list) is cut short so one variable can't take over the row; the tooltip has it whole
+      const full = fmt(v, heap);
+      const text = clip(full, asChip.has(name) ? 28 : 48);
+      c.title = text === full ? "" : full;
       // a value's room only grows: a shorter value doesn't move the variables after it
       const width = Math.min(text.length, 24);
       if (width > (chipRoom.get(c) || 0)) {
         chipRoom.set(c, width);
         /** @type {HTMLElement} */ c.lastChild.style.minWidth = `${width}ch`;
       }
-      const changed = before.has(name) && fmt(before.get(name), prevHeap) !== text;
+      const changed = before.has(name) && fmt(before.get(name), prevHeap) !== full;
       c.classList.toggle("cmp", !!cmp?.vars.has(name));
       c.classList.toggle("pointer", isPointer); // add class for static cue
       c.dataset.var = name; // add data-var for hover linking
@@ -3288,6 +3335,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   }
   function destroy() {
     stop();
+    clearTimeout(calm);
     resized.disconnect();
     right.removeEventListener("mouseover", linkOn);
     right.removeEventListener("focusin", linkOn);

@@ -173,11 +173,16 @@
   .vz-var.gone {
     opacity: 0.4;
   }
-  /* the current call's variables: a row under the caption, always in the same place */
+  /* the current call's variables: a row under the caption, always in the same place. Many variables (or a narrow column) wrap to a few
+     rows at most, then the row scrolls itself (keeping what the line changed in view) instead of pushing the pictures down. cqh is the
+     column's height (.vz-right is a size container). */
   .vz-varbar {
     margin-top: -4px;
     padding: 0 0 8px;
     border-bottom: 1px solid var(--color-kumo-hairline);
+    max-height: max(88px, 18cqh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .vz-varbar[hidden],
   .vz-varbar:not(:has(.vz-var)) {
@@ -195,11 +200,31 @@
     font-weight: 500;
     color: var(--text-color-kumo-subtle);
   }
+  .vz-var > span {
+    white-space: pre;
+  }
   .vz-varbar .vz-var.cmp {
     box-shadow: inset 0 0 0 1.5px var(--color-kumo-brand);
   }
   .vz-varbar .vz-var.wr {
     background: color-mix(in oklab, var(--color-kumo-brand) 18%, var(--color-kumo-recessed));
+  }
+
+  /* ---------------------------------------------------------------- no run to show (in the caption's place, in the middle of the column) */
+  .vz-empty-state {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    max-width: 36ch;
+    padding: 24px 8px;
+    color: var(--text-color-kumo-subtle);
+  }
+  .vz-empty-state > svg,
+  .vz-empty-state > .vz-empty-icon {
+    color: color-mix(in oklab, var(--text-color-kumo-subtle) 70%, transparent);
+  }
+  .vz-empty-state.err > svg {
+    color: var(--text-color-kumo-danger);
   }
 
   /* ---------------------------------------------------------------- the structures of a frame */
@@ -213,7 +238,7 @@
   @container frame (min-width: 700px) {
     .vz-frame:not(.collapsed) .vz-structs {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px 16px;
       align-items: start; /* (a short structure keeps its own height) */
     }
@@ -221,8 +246,10 @@
       grid-column: 1 / -1;
     }
   }
+  /* (min-width 0: a picture wider than its room scrolls in its own box instead of widening the column) */
   .vz-struct {
     position: relative;
+    min-width: 0;
   }
   /* in the top frame, when it has several structures, the ones the line didn't touch step back */
   .vz-frame.top .vz-structs:has(> .vz-struct + .vz-struct) > .vz-struct:not(.active, :hover, :focus-within) {
@@ -527,6 +554,7 @@
   .vz-dict {
     display: inline-flex;
     flex-direction: column;
+    width: max-content;
     min-width: 140px;
     overflow: hidden;
     border: 1px solid var(--color-kumo-hairline);
@@ -537,7 +565,7 @@
   }
   .vz-kv {
     display: grid;
-    grid-template-columns: minmax(48px, auto) 1fr;
+    grid-template-columns: calc(var(--vz-kw, 4ch) + 21px) minmax(max-content, 1fr);
     border-top: 1px solid var(--color-kumo-hairline);
     transition: background-color var(--vz-dur, 320ms);
   }
@@ -548,6 +576,10 @@
   .vz-val {
     padding: 4px 10px;
     white-space: nowrap;
+  }
+  .vz-k {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .vz-k {
     border-right: 1px solid var(--color-kumo-hairline);
