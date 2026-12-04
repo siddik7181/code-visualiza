@@ -53,6 +53,15 @@ export interface AppProps {
   onReady?: (api: AppApi) => void;
 }
 const LANGS = { python: "Python", javascript: "JavaScript", cpp: "C++" };
+/** The presets' value for code that's none of the examples. */
+const OWN = "own";
+/** Code compared the way it's shown: no trailing spaces, no blank lines around it. */
+const norm = (code: string) =>
+  code
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .join("\n")
+    .trim();
 const noSubscribe = () => () => {};
 const emptyView = () => EMPTY_VIEW;
 type Status = { text: string; err: boolean } | null;
@@ -76,8 +85,13 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
   const [input, setInputS] = useState("");
   const [lang, setLangS] = useState("python");
   const [caseAt, setCaseAtS] = useState(0);
-  const [example, setExample] = useState(""); // the example shown ("": the user's own code)
+  const [example, setExample] = useState(OWN); // the example whose code is in the editor (its index), or OWN
   const [running, setRunning] = useState(false);
+  /** The preset for this code: the example it is, or OWN. */
+  const exampleFor = (code: string) => {
+    const n = examples.findIndex((ex) => norm(ex.code) === norm(code));
+    return n < 0 ? OWN : String(n);
+  };
   const [status, setStatus] = useState<Status>(null);
   const [note, setNote] = useState<ReactNode>(null);
   const [cases, setCases] = useState<Cases>({ list: [], statuses: null });
@@ -283,7 +297,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
   }
   function editCode(v: string) {
     setCode(v);
-    setExample(""); // edited: no longer the example
+    setExample(exampleFor(v)); // (edited: no longer the example, unless it's back to one)
     if (mem.current.result && v !== mem.current.tracedCode) clearRun(); // (the run was of other code)
   }
   function load(ex: Example) {
@@ -309,14 +323,16 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
   // test cases pasted over all of the input run. ⌘V / Ctrl+V anywhere else in the page does the right one of these and runs.
   const whole = (box: HTMLTextAreaElement) => !box.value.trim() || (box.selectionStart === 0 && box.selectionEnd === box.value.length);
   function newCode(text: string) {
-    setLang(detectLanguage(text));
+    const match = exampleFor(clean(text));
+    const ex = match === OWN ? null : examples[+match];
+    setLang(ex ? ex.lang : detectLanguage(text));
     if (parseCases(cur.current.input))
       mem.current.casesChecked = false; // (kept if they're for the same function: see run())
     else {
-      setInput(""); // a call written for other code
+      setInput(ex ? ex.input : ""); // a call written for other code
       mem.current.suggested = null;
     }
-    setExample("");
+    setExample(match);
     setCaseAt(0);
   }
   function newCases(box: HTMLTextAreaElement, text: string) {
@@ -396,7 +412,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
         setInput(driver);
         setLang(lang);
         mem.current.suggested = null;
-        setExample("");
+        setExample(exampleFor(clean(src)));
         handlers.current.run();
       },
       now: () => ({ ...cur.current }),
@@ -454,10 +470,9 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
               aria-label="Examples"
               className={cn("vz-pick w-full min-w-0 shrink", ROW_CONTROL)}
               value={example}
-              placeholder="Your code"
               items={titles}
-              renderValue={(v: string) => titles[v]}
-              onValueChange={(v: string) => v != null && v !== "" && load(examples[+v])}
+              renderValue={(v: string) => (v === OWN ? "Your code" : titles[v])}
+              onValueChange={(v: string) => v && v !== OWN && load(examples[+v])}
             >
               {groups.map(([group, list]) => (
                 <Select.Group key={group}>
