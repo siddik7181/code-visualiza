@@ -6,6 +6,7 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { InputGroup } from "@cloudflare/kumo/components/input-group";
+import { Loader } from "@cloudflare/kumo/components/loader";
 import { Slider } from "@cloudflare/kumo/components/slider";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Tooltip } from "@cloudflare/kumo/components/tooltip";
@@ -19,7 +20,6 @@ import {
   PauseIcon,
   PlayIcon,
   SunIcon,
-  WarningCircleIcon,
   WarningIcon,
   type Icon,
 } from "@phosphor-icons/react";
@@ -134,9 +134,11 @@ export function CodeEditor({
     if (!wrap || !editor) return;
     const gutter = (codeRef.current?.querySelector(".vz-src") as HTMLElement | null)?.offsetLeft;
     if (gutter) wrap.style.setProperty("--vz-gutter", `${gutter}px`);
+    // sized from the lines (to the pixel, not the textarea's rounded scroll size), so it never adds a scrollbar of its own
     editor.style.height = editor.style.width = "0";
-    editor.style.height = `${Math.max(editor.scrollHeight, wrap.clientHeight)}px`;
-    editor.style.width = `${Math.max(editor.scrollWidth, wrap.clientWidth - (gutter || 0))}px`;
+    const box = codeRef.current.getBoundingClientRect();
+    editor.style.height = `${Math.max(box.height, wrap.clientHeight)}px`;
+    editor.style.width = `${Math.max(box.width, wrap.clientWidth) - (gutter || 0)}px`;
   }, [editorRef]);
   useLayoutEffect(fit, [value, fit]);
   useEffect(() => {
@@ -296,7 +298,7 @@ function Verdict({ result, picked }: { result: any; picked: Picked }) {
     </>
   );
 }
-/** What the program printed so far, and at the last step the result (or the error, or that it was cut off). */
+/** What the program printed so far, and at the last step the result (or that it was cut off). An error is told once, by the caption. */
 export function Output({ view, result, picked }: { view: PlayerView; result: any; picked: Picked }) {
   if (!view.frames || !result) return <div className="vz-out hidden" />;
   return (
@@ -318,11 +320,6 @@ export function Output({ view, result, picked }: { view: PlayerView; result: any
           <Verdict result={result} picked={picked} />
         </div>
       )}
-      {view.last && result.error && (
-        <Banner variant="error" icon={<WarningCircleIcon weight="fill" />} className="vz-error">
-          {result.error}
-        </Banner>
-      )}
       {view.last && result.truncated && (
         <Banner variant="alert" icon={<WarningIcon weight="fill" />} className="vz-error">
           Stopped after 1,500 steps. Try a smaller input to see the whole run.
@@ -339,7 +336,7 @@ function Timeline({ player, view }: { player: Player | null; view: PlayerView })
   return (
     <Slider
       size="sm"
-      className="vz-time"
+      className="vz-time h-9 [&>div]:h-9"
       getAriaLabel={() => "Where in the run"}
       min={1}
       max={none ? 2 : view.frames}
@@ -358,7 +355,19 @@ const Item = ({ label, keys, onClick }: { label: string; keys: string; onClick: 
   </DropdownMenu.Item>
 );
 /** Back, play and next, where the run is, the timeline, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
-export function Controls({ player, view }: { player: Player | null; view: PlayerView }) {
+export function Controls({
+  player,
+  view,
+  fresh,
+  running,
+  onRun,
+}: {
+  player: Player | null;
+  view: PlayerView;
+  fresh: boolean;
+  running: boolean;
+  onRun: () => void;
+}) {
   const none = !view.frames;
   // the count as wide as this run's longest, so the timeline doesn't shift as it grows
   const digits = String(view.frames || 0).length;
@@ -379,13 +388,16 @@ export function Controls({ player, view }: { player: Player | null; view: Player
           </InputGroup.Button>
           <InputGroup.Button
             variant="secondary"
-            aria-label="Play / pause (space)"
-            tooltip="Play / pause (space)"
+            className="vz-play"
+            aria-label="Run / play / pause (space)"
+            aria-keyshortcuts={RUN_ARIA_KEYS}
+            tooltip={`Run the code (${RUN_KEY_TEXT}), then play / pause (space)`}
             tooltipSide="top"
-            disabled={none}
-            onClick={() => player?.toggle()}
+            disabled={running}
+            // (no run of this code yet: play runs it; pressing play again autoplays)
+            onClick={() => (fresh ? player?.toggle() : onRun())}
           >
-            {view.playing ? <PauseIcon size={16} weight="bold" /> : <PlayIcon size={16} weight="bold" />}
+            {running ? <Loader size="sm" /> : view.playing ? <PauseIcon size={16} weight="bold" /> : <PlayIcon size={16} weight="bold" />}
           </InputGroup.Button>
           <InputGroup.Button
             variant="secondary"
@@ -464,30 +476,6 @@ export const Keys = ({ keys }: { keys: string[] }) => (
 /** The size of the code's row (language, presets, Run): the segmented tabs' pill (Code / Code tree), 32px high with 6px
  * corners and 14px text. Kumo's base controls are 36px boxes, which next to the tabs' 32px pill read as a size larger. */
 export const ROW_CONTROL = "h-8 rounded-md px-2.5";
-
-/** Runs the code: the page's main action, at the end of the code's row (its keys in the tooltip). A spinner while the code runs. */
-export function RunButton({ running, onClick }: { running: boolean; onClick: () => void }) {
-  return (
-    <Tooltip
-      content={
-        <span className="flex items-center gap-2">
-          Run <Keys keys={RUN_KEYS} />
-        </span>
-      }
-      render={
-        <Button
-          variant="primary"
-          className={cn("vz-run shrink-0", ROW_CONTROL, "px-3")}
-          aria-keyshortcuts={RUN_ARIA_KEYS}
-          loading={running}
-          onClick={onClick}
-        >
-          Run
-        </Button>
-      }
-    />
-  );
-}
 
 /** The code was edited since the run that's shown (its lines no longer match). */
 export const EditedBadge = () => (

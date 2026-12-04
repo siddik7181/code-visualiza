@@ -58,7 +58,7 @@ describe("the web build in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
   const idle = (page) =>
     page.waitForFunction(
       () =>
-        (!document.querySelector(".vz-run:disabled") && document.querySelector(".vz-count")?.textContent.includes("/")) ||
+        (!document.querySelector(".vz-play:disabled") && document.querySelector(".vz-count")?.textContent.includes("/")) ||
         document.querySelector(".vz-status.err")?.textContent,
       { timeout: 90_000 },
     );
