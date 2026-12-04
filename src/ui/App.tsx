@@ -1,5 +1,5 @@
-// Visualiza's page (the extension's side panel, and the web build): the code and its input on the left, the pictures of the run on the
-// right, the controls under them. React + Cloudflare's Kumo design system; the pictures are drawn by the player (visualizer.ts), which
+// Visualiza's page (the extension's side panel, and the web build): the code, its input and what it printed on the left, the pictures of
+// the run on the right, the controls under them. React + Cloudflare's Kumo design system; the pictures are drawn by the player (visualizer.ts), which
 // this page gives empty boxes to and follows through useSyncExternalStore.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { InputArea } from "@cloudflare/kumo/components/input";
@@ -432,7 +432,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
   const edited = tracedCode !== null && code !== tracedCode;
   return (
     <div ref={rootRef} className="vz flex h-full min-h-0 flex-col bg-kumo-canvas text-base text-kumo-default">
-      <header className="vz-top flex items-center gap-3 border-b border-kumo-line bg-kumo-base px-4 py-2.5">
+      <header className="vz-top flex items-center gap-3 border-b border-kumo-line bg-kumo-base px-4 py-1.5">
         <Text variant="heading" as="h1">
           Visualiza
         </Text>
@@ -575,36 +575,44 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
                 </div>
               ))}
           </div>
+          <Output view={view} result={shown?.result} picked={shown?.picked} />
         </section>
 
         <section
           ref={rightRef}
-          className="vz-right group/right flex min-w-0 flex-col gap-3 overflow-auto px-4 py-3 max-[860px]:min-h-[360px] max-[860px]:flex-[1_1_0]"
+          className="vz-right flex min-w-0 flex-col gap-3 overflow-auto px-4 pb-3 max-[860px]:min-h-[360px] max-[860px]:flex-[1_1_0]"
           aria-label="What the program does"
         >
-          <PointerTabs
-            className="vz-tabs self-start"
-            variant="segmented"
-            label="Picture"
-            value={view.tab}
-            onValueChange={(v) => player?.show(v as "data" | "outline")}
-            tabs={[
-              { value: "data", label: "Data", className: "vz-tab" },
-              { value: "outline", label: "Code tree", className: "vz-tab" },
-            ]}
-          />
-          <Caption ref={captionRef} view={view} />
-          <div ref={varBarRef} className="vz-varbar" aria-label="Variables" />
+          {/* where the run is: stays at the top of the column while the pictures under it scroll */}
           <div
-            ref={treePaneRef}
-            className="vz-pane vz-calls group-data-[split=true]/right:h-[clamp(200px,42vh,440px)] group-data-[split=true]/right:flex-none max-[860px]:group-data-[split=true]/right:h-[30vh]"
+            ref={captionRef}
+            className="vz-now sticky top-0 z-10 -mx-4 grid gap-2 border-b border-kumo-line bg-kumo-canvas px-4 pt-3 pb-2"
           >
+            {/* the switch wraps above the caption when there's no room beside it */}
+            <div className="flex flex-wrap-reverse items-end justify-between gap-x-4 gap-y-3">
+              <div className="min-w-[min(100%,18rem)] flex-1">
+                <Caption view={view} />
+              </div>
+              <PointerTabs
+                className="vz-tabs shrink-0"
+                variant="segmented"
+                label="Picture"
+                value={view.tab}
+                onValueChange={(v) => player?.show(v as "data" | "outline")}
+                tabs={[
+                  { value: "data", label: "Data", className: "vz-tab" },
+                  { value: "outline", label: "Code tree", className: "vz-tab" },
+                ]}
+              />
+            </div>
+            <div ref={varBarRef} className="vz-varbar" aria-label="Variables" />
+          </div>
+          <div ref={treePaneRef} className="vz-pane vz-calls">
             <p className="vz-csum mb-1.5 text-kumo-subtle empty:hidden">{view.callSum}</p>
             <div ref={callsRef} />
           </div>
           <div ref={outlineRef} className="vz-pane" />
           <div ref={stageRef} className="vz-stage" />
-          <Output view={view} result={shown?.result} picked={shown?.picked} />
         </section>
       </div>
 
