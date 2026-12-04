@@ -2,12 +2,10 @@
 // right, the controls under them. React + Cloudflare's Kumo design system; the pictures are drawn by the player (visualizer.ts), which
 // this page gives empty boxes to and follows through useSyncExternalStore.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
 import { InputArea } from "@cloudflare/kumo/components/input";
-import { Label } from "@cloudflare/kumo/components/label";
-import { Loader } from "@cloudflare/kumo/components/loader";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
+import { Loader } from "@cloudflare/kumo/components/loader";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { cn } from "@cloudflare/kumo/utils";
@@ -26,7 +24,7 @@ import {
   type Player,
   type PlayerView,
 } from "../visualizer.js";
-import { Caption, CodeEditor, Controls, EditedBadge, IconButton, InlineCode, Output, ThemeMenu } from "./parts.js";
+import { Caption, CodeEditor, Controls, EditedBadge, IconButton, InlineCode, Output, ROW_CONTROL, RunButton, ThemeMenu } from "./parts.js";
 
 export type Example = { group: string; title: string; code: string; input: string; lang: string };
 export interface AppApi {
@@ -400,7 +398,6 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
 
   const fresh = tracedCode !== null && code === tracedCode && view.frames > 0;
   const edited = tracedCode !== null && code !== tracedCode;
-  const inputRows = Math.min(8, Math.max(2, input.split("\n").length));
   return (
     <div ref={rootRef} className="vz flex h-full min-h-0 flex-col bg-kumo-canvas text-base text-kumo-default">
       <header className="vz-top flex items-center gap-3 border-b border-kumo-line bg-kumo-base px-4 py-2.5">
@@ -408,28 +405,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
           Visualiza
         </Text>
         <span className="vz-tagline min-w-0 flex-1 truncate text-kumo-subtle max-[860px]:hidden">{tagline}</span>
-        <div className="ml-auto flex min-w-0 items-center gap-1">
-          <Select
-            id="examples"
-            aria-label="Examples"
-            className="vz-pick max-w-[46vw]"
-            value={example}
-            placeholder="Your code"
-            items={titles}
-            renderValue={(v: string) => titles[v]}
-            onValueChange={(v: string) => v != null && v !== "" && load(examples[+v])}
-          >
-            {groups.map(([group, list]) => (
-              <Select.Group key={group}>
-                <Select.GroupLabel>{group}</Select.GroupLabel>
-                {list.map(({ ex, n }) => (
-                  <Select.Option key={n} value={String(n)} className={`vz-option vz-example vz-option-${n}`}>
-                    {ex.title}
-                  </Select.Option>
-                ))}
-              </Select.Group>
-            ))}
-          </Select>
+        <div className="ml-auto flex min-w-0 items-center gap-2">
           <ThemeMenu />
           {onOpenTab && (
             <IconButton id="tab" label="Open in a tab" tip="Open in a tab (more room)" icon={ArrowSquareOutIcon} onClick={onOpenTab} />
@@ -446,7 +422,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
             <Select
               id="vz-lang"
               aria-label="Language"
-              className="vz-lang"
+              className={cn("vz-lang shrink-0", ROW_CONTROL)}
               value={lang}
               items={LANGS}
               onValueChange={(v: string) => v && setLang(v)}
@@ -457,11 +433,31 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
                 </Select.Option>
               ))}
             </Select>
-            {edited && (
-              <span className="ml-auto">
-                <EditedBadge />
-              </span>
-            )}
+            <Select
+              id="examples"
+              aria-label="Examples"
+              className={cn("vz-pick w-full min-w-0 shrink", ROW_CONTROL)}
+              value={example}
+              placeholder="Your code"
+              items={titles}
+              renderValue={(v: string) => titles[v]}
+              onValueChange={(v: string) => v != null && v !== "" && load(examples[+v])}
+            >
+              {groups.map(([group, list]) => (
+                <Select.Group key={group}>
+                  <Select.GroupLabel>{group}</Select.GroupLabel>
+                  {list.map(({ ex, n }) => (
+                    <Select.Option key={n} value={String(n)} className={`vz-option vz-example vz-option-${n}`}>
+                      {ex.title}
+                    </Select.Option>
+                  ))}
+                </Select.Group>
+              ))}
+            </Select>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {edited && <EditedBadge />}
+              <RunButton running={running} onClick={() => run()} />
+            </div>
           </div>
           <div className="flex min-h-[200px] flex-[1_1_0] flex-col max-[860px]:min-h-20 max-[860px]:flex-[0_1_auto]">
             <CodeEditor
@@ -475,70 +471,63 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
               onLineClick={(line) => player?.jumpToLine(line)}
             />
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="vz-input">Input</Label>
-            <div className="vz-inrow flex items-start gap-2">
-              <InputArea
-                id="vz-input"
-                ref={inputRef}
-                className="vz-input min-w-0 flex-1 font-mono text-sm"
-                spellCheck={false}
-                rows={inputRows}
-                aria-label="Input: the call to run"
-                placeholder="A call, like fib(5), or LeetCode test cases pasted from the problem (nums = [2,7,11,15], target = 9) or its Testcase tab. Leave empty to run a script, or for a suggested call."
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  setCaseAt(0);
-                }}
-                onKeyDown={editKeys}
-                onPaste={pasteInput}
-              />
-              <Button
-                variant="primary"
-                className="vz-run"
-                loading={running}
-                disabled={running}
-                title="Run (Ctrl+Enter)"
-                onClick={() => run()}
-              >
-                Run
-              </Button>
-            </div>
-          </div>
-          {cases.list.length > 1 && (
-            <PointerTabs
-              className="vz-cases"
-              variant="segmented"
-              label="Test case"
-              value={String(caseAt)}
-              onValueChange={(v) => {
-                setCaseAt(Number(v));
-                run();
+          <div className="grid gap-2">
+            <InputArea
+              ref={inputRef}
+              label="Input"
+              description={
+                <>
+                  A call, like <InlineCode>fib(5)</InlineCode>, or test cases pasted from LeetCode.
+                </>
+              }
+              className="vz-input font-mono text-sm"
+              spellCheck={false}
+              autoResize
+              minRows={2}
+              maxRows={8}
+              placeholder="Leave empty to run the code as a script"
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setCaseAt(0);
               }}
-              tabs={cases.list.map((c, k) => {
-                const st = cases.statuses?.[k];
-                return {
-                  value: String(k),
-                  className: cn("vz-case", st?.cls),
-                  label: (
-                    <span title={st?.detail ? `${c.call}\n${st.detail}` : c.call}>
-                      {c.label}
-                      {st?.mark && (
-                        <span
-                          className={cn(
-                            st.cls === "ok" && "text-kumo-success",
-                            st.cls === "bad" && "text-kumo-danger",
-                            st.cls === "err" && "text-kumo-warning",
-                          )}
-                        >{` ${st.mark}`}</span>
-                      )}
-                    </span>
-                  ),
-                };
-              })}
+              onKeyDown={editKeys}
+              onPaste={pasteInput}
             />
-          )}
+            {cases.list.length > 1 && (
+              <PointerTabs
+                className="vz-cases max-w-full justify-self-start"
+                variant="segmented"
+                label="Test case"
+                value={String(caseAt)}
+                onValueChange={(v) => {
+                  setCaseAt(Number(v));
+                  run();
+                }}
+                tabs={cases.list.map((c, k) => {
+                  const st = cases.statuses?.[k];
+                  return {
+                    value: String(k),
+                    className: cn("vz-case", st?.cls),
+                    label: (
+                      <span title={st?.detail ? `${c.call}\n${st.detail}` : c.call}>
+                        {c.label}
+                        {st?.mark && (
+                          <span
+                            className={cn(
+                              st.cls === "ok" && "text-kumo-success",
+                              st.cls === "bad" && "text-kumo-danger",
+                              st.cls === "err" && "text-kumo-warning",
+                            )}
+                          >{` ${st.mark}`}</span>
+                        )}
+                      </span>
+                    ),
+                  };
+                })}
+              />
+            )}
+          </div>
           <p className="vz-note text-kumo-subtle empty:hidden">{note}</p>
           <div className={cn("vz-status", status?.err && "err")} aria-live="polite">
             {status &&

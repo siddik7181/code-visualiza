@@ -416,10 +416,28 @@ export function Controls({ player, view }: { player: Player | null; view: Player
   );
 }
 
+/** The size of the code's row (language, presets, Run): the segmented tabs' pill across the page (Data / Code tree), 32px high with 6px
+ * corners and 14px text. Kumo's base controls are 36px boxes, which next to the tabs' 32px pill read as a size larger. */
+export const ROW_CONTROL = "h-8 rounded-md px-2.5";
+
+/** Runs the code: the page's main action, at the end of the code's row. A spinner while the code runs. */
+export function RunButton({ running, onClick }: { running: boolean; onClick: () => void }) {
+  return (
+    <Tooltip
+      content="Run (Ctrl+Enter)"
+      render={
+        <Button variant="primary" className={cn("vz-run shrink-0", ROW_CONTROL, "px-3")} loading={running} onClick={onClick}>
+          Run
+        </Button>
+      }
+    />
+  );
+}
+
 /** The code was edited since the run that's shown (its lines no longer match). */
 export const EditedBadge = () => (
-  <Badge variant="warning" className="vz-edited">
-    Edited · Ctrl+Enter runs it
+  <Badge variant="warning" className="vz-edited shrink-0">
+    Edited
   </Badge>
 );
 
