@@ -20,6 +20,7 @@ import {
   detectLanguage,
   EMPTY_VIEW,
   isWarm,
+  keepRowInView,
   setLanguage,
   type Player,
   type PlayerView,
@@ -98,6 +99,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
   const [tracedCode, setTracedCode] = useState<string | null>(null);
   const [shown, setShown] = useState<{ result: any; picked: any } | null>(null); // the run shown, and the test case it is of
   const [hoverLine, setHoverLine] = useState<number | null>(null);
+  const [treeOn, setTreeOn] = useState(false); // the code tree picked: it shows in place of the code while a run of it is shown
 
   // What the handlers read: the latest values, set along with the state, so a run started right after a change sees the change.
   const cur = useRef({ code: "", input: "", lang: "python", caseAt: 0 });
@@ -430,6 +432,12 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
 
   const fresh = tracedCode !== null && code === tracedCode && view.frames > 0;
   const edited = tracedCode !== null && code !== tracedCode;
+  const showTree = treeOn && fresh;
+  // (the tree kept up with the run while hidden: its current statement comes into view when it shows)
+  useLayoutEffect(() => {
+    const row = showTree && outlineRef.current?.querySelector<HTMLElement>(".vz-onode.cur");
+    if (row) keepRowInView(row);
+  }, [showTree]);
   return (
     <div ref={rootRef} className="vz flex h-full min-h-0 flex-col bg-kumo-canvas text-base text-kumo-default">
       <header className="vz-top flex items-center gap-3 border-b border-kumo-line bg-kumo-base px-4 py-1.5">
@@ -450,7 +458,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
           className="vz-left flex min-w-0 flex-col gap-3 overflow-auto border-r border-kumo-hairline px-4 py-3 max-[860px]:max-h-[44%] max-[860px]:flex-[0_1_auto] max-[860px]:border-r-0 max-[860px]:border-b"
           aria-label="Code and input"
         >
-          <div className="vz-head flex min-h-9 items-center gap-2">
+          <div className="vz-head flex min-h-9 shrink-0 items-center gap-2">
             <Select
               id="vz-lang"
               aria-label="Language"
@@ -485,13 +493,40 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
                 </Select.Group>
               ))}
             </Select>
-            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-3">
               {edited && <EditedBadge />}
+              <PointerTabs
+                className="vz-view shrink-0"
+                variant="segmented"
+                label="Show"
+                value={showTree ? "tree" : "code"}
+                onValueChange={(v) => (v === "code" || fresh) && setTreeOn(v === "tree")}
+                tabs={[
+                  { value: "code", label: "Code", className: "vz-tab" },
+                  {
+                    value: "tree",
+                    label: "Code tree",
+                    className: "vz-tab disabled:cursor-not-allowed disabled:opacity-50",
+                    // (only for a run of the code that's here: none yet, or the code changed since)
+                    render: (props) => (
+                      <button {...props} disabled={!fresh} title={fresh ? undefined : `Run the code (${RUN_KEY_TEXT}) to see its tree`} />
+                    ),
+                  },
+                ]}
+              />
               <RunButton running={running} onClick={() => run()} />
             </div>
           </div>
           <div className="flex min-h-[200px] flex-[1_1_0] flex-col max-[860px]:min-h-20 max-[860px]:flex-[0_1_auto]">
+            {/* the run's code as a tree of statements; the code itself again to edit it (the switch off, or once there's no run of it) */}
+            <div
+              ref={outlineRef}
+              className="vz-outline min-h-0 flex-1 overflow-auto rounded-lg bg-kumo-control px-2 py-1.5 ring ring-kumo-line max-[860px]:flex-[0_1_auto]"
+              hidden={!showTree}
+              aria-label="Code tree"
+            />
             <CodeEditor
+              hidden={showTree}
               value={code}
               onChange={editCode}
               onKeyDown={editKeys}
@@ -588,30 +623,13 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
             ref={captionRef}
             className="vz-now sticky top-0 z-10 -mx-4 grid gap-2 border-b border-kumo-line bg-kumo-canvas px-4 pt-3 pb-2"
           >
-            {/* the switch wraps above the caption when there's no room beside it */}
-            <div className="flex flex-wrap-reverse items-end justify-between gap-x-4 gap-y-3">
-              <div className="min-w-[min(100%,18rem)] flex-1">
-                <Caption view={view} />
-              </div>
-              <PointerTabs
-                className="vz-tabs shrink-0"
-                variant="segmented"
-                label="Picture"
-                value={view.tab}
-                onValueChange={(v) => player?.show(v as "data" | "outline")}
-                tabs={[
-                  { value: "data", label: "Data", className: "vz-tab" },
-                  { value: "outline", label: "Code tree", className: "vz-tab" },
-                ]}
-              />
-            </div>
+            <Caption view={view} />
             <div ref={varBarRef} className="vz-varbar" aria-label="Variables" />
           </div>
           <div ref={treePaneRef} className="vz-pane vz-calls">
             <p className="vz-csum mb-1.5 text-kumo-subtle empty:hidden">{view.callSum}</p>
             <div ref={callsRef} />
           </div>
-          <div ref={outlineRef} className="vz-pane" />
           <div ref={stageRef} className="vz-stage" />
         </section>
       </div>

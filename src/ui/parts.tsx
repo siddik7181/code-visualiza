@@ -89,6 +89,7 @@ export function CodeEditor({
   marks,
   hoverLine,
   onLineClick,
+  hidden,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -98,6 +99,7 @@ export function CodeEditor({
   marks: CodeMarks;
   hoverLine: number | null;
   onLineClick: (line: number) => void;
+  hidden?: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
@@ -131,6 +133,7 @@ export function CodeEditor({
   return (
     <div
       ref={wrapRef}
+      hidden={hidden}
       className={cn(
         "vz-codewrap relative min-h-0 flex-1 overflow-auto rounded-lg bg-kumo-control ring ring-kumo-line max-[860px]:flex-[0_1_auto]",
         "focus-within:ring-[1.5px] focus-within:ring-kumo-focus/50",
@@ -439,7 +442,7 @@ export const Keys = ({ keys }: { keys: string[] }) => (
   </span>
 );
 
-/** The size of the code's row (language, presets, Run): the segmented tabs' pill across the page (Data / Code tree), 32px high with 6px
+/** The size of the code's row (language, presets, Run): the segmented tabs' pill (Code / Code tree), 32px high with 6px
  * corners and 14px text. Kumo's base controls are 36px boxes, which next to the tabs' 32px pill read as a size larger. */
 export const ROW_CONTROL = "h-8 rounded-md px-2.5";
 

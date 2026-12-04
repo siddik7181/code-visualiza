@@ -52,9 +52,14 @@ async function view(page) {
     picker: await picked(page, "examples"),
     code: await page.$eval("textarea.vz-editor", (e) => e.value),
     input: await page.$eval("textarea.vz-input", (e) => e.value),
-    tab: await page.$$eval("[role=tab].vz-tab", (bs) => bs.find((b) => b.getAttribute("aria-selected") === "true")?.textContent),
   };
 }
+/** Which of the code and the code tree show. @param {import("puppeteer-core").Page} page */
+const shows = (page) =>
+  page.evaluate(() => ({
+    code: !(document.querySelector(".vz-codewrap") as HTMLElement).hidden,
+    tree: !(document.querySelector(".vz-outline") as HTMLElement).hidden,
+  }));
 /** Clicks the first `sel` element whose text starts with `start`. @param {import("puppeteer-core").Page} page */
 const clickText = (page, sel, start) =>
   page.$$eval(sel, (es, start) => /** @type {HTMLElement} */ es.find((e) => e.textContent.trim().startsWith(start)).click(), start);
@@ -114,8 +119,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const page = await openPanel();
     const v = await view(page);
     assert.deepEqual([v.picker, v.input, v.count, v.status], ["Fibonacci (call tree)", "fib(5)", "1 / 45", ""]);
-    assert.deepEqual(await page.$$eval("[role=tab].vz-tab", (bs) => bs.map((b) => b.textContent)), ["Data", "Code tree"]);
-    assert.equal(v.tab, "Data");
+    assert.deepEqual(await shows(page), { code: true, tree: false }); // (the code tree is off until switched on)
     assert.equal(await page.$eval("div.vz-calls", (e) => e.hidden), false); // recursion: its call tree is part of the data
     await press(page, "End");
     assert.match((await view(page)).out, /Result 5/);
@@ -170,14 +174,23 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     await page.close();
   });
 
-  test("a click on a statement in the code tree, or on a line, goes to the next time it runs", async () => {
+  test("the code tree switched on shows in place of the code; a click on a statement, or on a line, goes to the next time it runs", async () => {
     const page = await openPanel();
     await clickText(page, "[role=tab].vz-tab", "Code tree");
+    assert.deepEqual(await shows(page), { code: false, tree: true });
     await clickText(page, "button.vz-onode", "returnreturn n"); // (its kind tag, then its line)
     const at = (await view(page)).step;
     assert.equal(await page.$eval(".vz-line.cur .vz-src", (e) => e.textContent.trim()), "return n");
+    await clickText(page, "[role=tab].vz-tab", "Code"); // the code again, to edit
+    assert.deepEqual(await shows(page), { code: true, tree: false });
     await page.$$eval("div.vz-line", (lines) => lines[2].click()); // line 3 again: its next run
     assert.ok((await view(page)).step > at);
+    const treeOff = () => page.$$eval("[role=tab].vz-tab", (bs) => (bs.at(-1) as HTMLButtonElement).disabled);
+    await fill(page, "textarea.vz-editor", "def fib(n):\n    return n"); // edited: no run of this code, so no tree of it yet
+    assert.equal(await treeOff(), true);
+    await page.click(".vz-run");
+    await idle(page);
+    assert.equal(await treeOff(), false);
     await page.close();
   });
 

@@ -53,8 +53,9 @@ JavaScript work without it, and a C++ run says what is missing.
   page, and each scrolls by itself to keep what the line touched in view.
 - **Timeline**: the run as a bar cut into chapters (the outer loop's passes, a recursion's calls, a red piece for an error); click or
   drag to go there.
-- **Code tree**: the code as a tree of statements (from the language's own parser), with the statements around the current line marked and how
-  many times each one has run. Click a statement, or a line of the code, to jump to the next time it runs.
+- **Code tree**: a tab over the code shows the code that ran as a tree of statements (from the language's own parser), with the
+  statements around the current line marked and how many times each one has run (back to **Code** to edit it). Click a statement, or a
+  line of the code, to jump to the next time it runs.
 
 Keys: **←** / **→** step, **Home** / **End**, **space** plays. **Shift+→** steps over a line's calls (**Shift+←** back over them),
 **Shift+↑** steps out to the current call's return, **Shift+↓** goes to the loop's next pass. The **⋯** menu has the same moves and the
