@@ -416,17 +416,44 @@ export function Controls({ player, view }: { player: Player | null; view: Player
   );
 }
 
+// ---------------------------------------------------------------- the run's keys
+const MAC = /Mac|iPhone|iPad/.test((navigator as any).userAgentData?.platform || navigator.platform);
+/** Ctrl+Enter, or ⌘ Enter on a Mac, runs the code (anywhere in the page). */
+export const RUN_KEYS = MAC ? ["⌘", "Enter"] : ["Ctrl", "Enter"];
+export const RUN_KEY_TEXT = MAC ? "⌘ Enter" : "Ctrl+Enter";
+export const RUN_ARIA_KEYS = MAC ? "Meta+Enter" : "Control+Enter";
+/** Keys to press together, as keycaps. */
+export const Keys = ({ keys }: { keys: string[] }) => (
+  <span className="vz-keys flex items-center gap-1" aria-label={`Shortcut: ${keys.join(" ")}`}>
+    {keys.map((k) => (
+      <kbd key={k} aria-hidden className="min-w-6 rounded-md bg-kumo-recessed px-1.5 text-center font-sans ring ring-kumo-hairline">
+        {k}
+      </kbd>
+    ))}
+  </span>
+);
+
 /** The size of the code's row (language, presets, Run): the segmented tabs' pill across the page (Data / Code tree), 32px high with 6px
  * corners and 14px text. Kumo's base controls are 36px boxes, which next to the tabs' 32px pill read as a size larger. */
 export const ROW_CONTROL = "h-8 rounded-md px-2.5";
 
-/** Runs the code: the page's main action, at the end of the code's row. A spinner while the code runs. */
+/** Runs the code: the page's main action, at the end of the code's row (its keys in the tooltip). A spinner while the code runs. */
 export function RunButton({ running, onClick }: { running: boolean; onClick: () => void }) {
   return (
     <Tooltip
-      content="Run (Ctrl+Enter)"
+      content={
+        <span className="flex items-center gap-2">
+          Run <Keys keys={RUN_KEYS} />
+        </span>
+      }
       render={
-        <Button variant="primary" className={cn("vz-run shrink-0", ROW_CONTROL, "px-3")} loading={running} onClick={onClick}>
+        <Button
+          variant="primary"
+          className={cn("vz-run shrink-0", ROW_CONTROL, "px-3")}
+          aria-keyshortcuts={RUN_ARIA_KEYS}
+          loading={running}
+          onClick={onClick}
+        >
           Run
         </Button>
       }

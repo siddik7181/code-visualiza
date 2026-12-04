@@ -24,7 +24,19 @@ import {
   type Player,
   type PlayerView,
 } from "../visualizer.js";
-import { Caption, CodeEditor, Controls, EditedBadge, IconButton, InlineCode, Output, ROW_CONTROL, RunButton, ThemeMenu } from "./parts.js";
+import {
+  Caption,
+  CodeEditor,
+  Controls,
+  EditedBadge,
+  IconButton,
+  InlineCode,
+  Output,
+  RUN_KEY_TEXT,
+  ROW_CONTROL,
+  RunButton,
+  ThemeMenu,
+} from "./parts.js";
 
 export type Example = { group: string; title: string; code: string; input: string; lang: string };
 export interface AppApi {
@@ -249,7 +261,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
           </>
         ) : null,
       );
-      if (document.activeElement === editorRef.current) editorRef.current.blur(); // (Ctrl+Enter in the code: the keys step through the run again)
+      if (document.activeElement === editorRef.current) editorRef.current.blur(); // (Ctrl+Enter / ⌘ Enter in the code: the keys step through the run again)
       setShown({ result: r, picked: chosen });
       if (!p.load(r, src.split("\n")))
         setStatus({ text: r.error || "Nothing to show: the input didn't call any of the code's functions.", err: true });
@@ -263,7 +275,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
 
   // The run shown is of other code once the code is edited: it goes, until the next Run.
   function clearRun() {
-    playerRef.current?.clear("The code changed: press Run (Ctrl+Enter) to trace it.");
+    playerRef.current?.clear(`The code changed: press Run (${RUN_KEY_TEXT}) to trace it.`);
     mem.current.result = null;
     setShown(null);
     setNote(null);
@@ -352,6 +364,10 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
     };
     // the keys that move through the run: not while typing, nor in a menu, a list or the tabs (they use the arrows themselves)
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+        e.preventDefault();
+        return void handlers.current.run();
+      }
       const t = e.target as Element;
       if (t.closest?.("textarea, input, select, [contenteditable], [role=menu], [role=listbox], [role=combobox], [role=tablist]")) return;
       if (e.key === " " && t.closest?.("button")) return; // (a focused button already handles its own keys)
