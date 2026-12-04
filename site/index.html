@@ -3,17 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Visualiza: run Python, JavaScript &amp; C++ step by step</title>
     <link rel="icon" href="icons/icon16.png" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header class="vz-top">
-      <b class="vz-brand">Visualiza</b>
-      <span class="vz-tagline">Run Python, JavaScript or C++ step by step and watch the data change</span>
-      <select id="examples" class="vz-pick" aria-label="Examples"></select>
-    </header>
-    <main id="app" class="vz"></main>
+    <!-- the page is React + Cloudflare's Kumo (src/ui), bundled into web.js -->
+    <div id="app"></div>
     <script type="module" src="web.js"></script>
   </body>
 </html>

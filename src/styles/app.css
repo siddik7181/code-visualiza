@@ -1,0 +1,217 @@
+/* Visualiza's styles: Cloudflare's Kumo design system (its tokens and components, on Tailwind v4), the page's own pieces (the code editor,
+   the timeline, the panes' layout) and the pictures (visualizer.css). Built to extension/style.css by `npm run compile`.
+   Colours are Kumo's semantic tokens only, which follow light / dark by themselves (data-mode on <html>, set from the system's). */
+@source "../../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss";
+@import "./visualizer.css";
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: var(--color-kumo-canvas);
+    color: var(--text-color-kumo-default);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: 1.5;
+  }
+  /* the app's root: its own stacking context, so Kumo's popups (portalled to the end of <body>) always paint over it */
+  #app {
+    flex: 1;
+    min-height: 0;
+    isolation: isolate;
+  }
+}
+
+@layer components {
+  .vz {
+    --vz-dur: 320ms;
+  }
+
+  /* ---------------------------------------------------------------- the code: the editor lies over its lines */
+  .vz-codewrap {
+    scroll-behavior: smooth;
+  }
+  .vz-code {
+    position: relative;
+    min-width: max-content;
+    padding: 6px 0;
+    font: var(--text-sm) / 1.6 var(--font-mono);
+  }
+  .vz-code .vz-src {
+    color: transparent; /* (the editor over it shows the text) */
+  }
+  .vz-line {
+    display: flex;
+    gap: 10px;
+    padding-right: 10px;
+    border-left: 3px solid transparent;
+    white-space: pre;
+    tab-size: 4;
+  }
+  .vz-line:hover:not(.cur, .bad) {
+    background: var(--color-kumo-tint);
+  }
+  .vz-line.cur {
+    background: color-mix(in oklab, var(--color-kumo-brand) 16%, transparent);
+    border-left-color: var(--color-kumo-brand);
+  }
+  .vz-line.paused-at {
+    background: var(--color-kumo-tint);
+    border-left-color: var(--text-color-kumo-subtle);
+  }
+  .vz-line.bad {
+    background: var(--color-kumo-danger-tint);
+    border-left-color: var(--color-kumo-danger);
+  }
+  .vz-ln {
+    width: 28px;
+    flex: none;
+    text-align: right;
+    color: var(--text-color-kumo-subtle);
+    user-select: none;
+    cursor: pointer;
+  }
+  /* the line that set up an error: what it did, after it */
+  .vz-tag {
+    margin-left: 12px;
+    color: var(--text-color-kumo-danger);
+  }
+  .vz-editor {
+    position: absolute;
+    top: 0;
+    left: var(--vz-gutter, 69px);
+    z-index: 1;
+    padding: 6px 10px 6px 0;
+    background: transparent;
+    color: var(--text-color-kumo-default);
+    caret-color: var(--text-color-kumo-default);
+    resize: none;
+    outline: none;
+    overflow: hidden;
+    font: var(--text-sm) / 1.6 var(--font-mono);
+    tab-size: 4;
+    white-space: pre;
+  }
+
+  /* ---------------------------------------------------------------- the pictures' boxes */
+  /* the pictures: the rest of the column, scrolled on their own (the caption and the variables above them stay put); a size container, so
+     a picture's own box can be told how tall the room is (.vz-scroll) */
+  .vz-stage {
+    flex: 1 1 0;
+    min-height: 160px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    container-type: size;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  /* the call tree and the code tree: a flat Kumo card */
+  .vz-pane {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 260px;
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: var(--radius-lg);
+    background: var(--color-kumo-base);
+    box-shadow: 0 0 0 1px var(--color-kumo-hairline);
+    scroll-behavior: smooth;
+  }
+  /* the call tree with the data under it */
+  .vz-right[data-split="true"] > .vz-pane {
+    flex: none;
+    height: clamp(200px, 42vh, 440px);
+    min-height: 140px;
+    resize: vertical;
+  }
+  .vz-right[data-split="true"] > .vz-stage {
+    min-height: 200px;
+  }
+
+  /* ---------------------------------------------------------------- the timeline */
+  /* the run, cut into its chapters: a thin track each, filled up to where it is (a knob there), its name under it */
+  .vz-time {
+    flex: 1;
+    min-width: 60px;
+    display: flex;
+    gap: 4px;
+    height: 32px;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+  }
+  .vz-seg {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 3px;
+  }
+  .vz-seg::before,
+  .vz-seg i {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: 0;
+    height: 4px;
+    border-radius: 2px;
+  }
+  .vz-seg::before {
+    right: 0;
+    background: var(--color-kumo-fill);
+  }
+  .vz-seg i {
+    width: 0;
+    background: var(--color-kumo-brand);
+  }
+  .vz-seg.on i::after {
+    content: "";
+    position: absolute;
+    right: -6px;
+    top: -4px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid var(--color-kumo-brand);
+    background: var(--color-kumo-base);
+  }
+  .vz-seg.error::before {
+    background: var(--color-kumo-danger-tint);
+  }
+  .vz-seg.error i {
+    background: var(--color-kumo-danger);
+  }
+  .vz-seg.error.on i::after {
+    border-color: var(--color-kumo-danger);
+  }
+  .vz-seg span {
+    position: absolute;
+    inset: 14px 0 0;
+    text-align: center;
+    font: var(--text-sm) / 16px var(--font-mono);
+    color: var(--text-color-kumo-subtle);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .vz-seg.on span {
+    color: var(--text-color-kumo-default);
+    font-weight: 500;
+  }
+
+  /* ---------------------------------------------------------------- one column (the side panel, a phone) */
+  @media (max-width: 860px) {
+    .vz-right[data-split="true"] > .vz-pane {
+      height: 30vh;
+    }
+    /* the buttons on one row, the timeline under them */
+    .vz-time {
+      order: 1;
+      flex-basis: 100%;
+    }
+  }
+}

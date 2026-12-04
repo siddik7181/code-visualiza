@@ -2,12 +2,14 @@
   "name": "visualiza",
   "private": true,
   "type": "module",
-  "description": "Visualiza, a Chrome extension that replays Python code step by step. The extension is extension/; this file is the dev tooling: format, lint, typecheck, test.",
+  "description": "Visualiza, a Chrome extension that replays Python, JavaScript and C++ code step by step. The extension is extension/; its page is React + Cloudflare's Kumo design system (src/ui, src/styles), bundled by esbuild and Tailwind. This file is the dev tooling: build, format, lint, typecheck, test.",
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",
-    "compile": "tsc -p tsconfig.build.json",
+    "compile": "tsc -p tsconfig.build.json && node scripts/build-ui.mjs && npm run css",
+    "css": "tailwindcss -i src/styles/app.css -o extension/style.css --minify",
+    "dev": "tsc -p tsconfig.build.json && npm run css && (node scripts/build-ui.mjs --watch & tailwindcss -i src/styles/app.css -o extension/style.css --watch)",
     "typecheck": "npm run compile && tsc -p tsconfig.json",
     "test": "npm run compile && node --test --test-reporter=spec test/*.test.ts",
     "test:e2e": "npm run compile && node --test --test-reporter=spec test/*.e2e.ts",
@@ -22,14 +24,25 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@tailwindcss/cli": "^4.3.5",
     "@types/chrome": "^0.3.7",
     "@types/node": "^26.6.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@yowasp/clang": "22.0.0-git20695-13",
+    "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
     "prettier": "^3.9.10",
     "puppeteer-core": "^24.43.1",
+    "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0"
+  },
+  "dependencies": {
+    "@cloudflare/kumo": "^2.19.1",
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

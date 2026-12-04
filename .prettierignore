@@ -5,3 +5,4 @@ extension/*.d.ts
 extension/vendor/
 .claude/
 _site/
+extension/style.css

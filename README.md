@@ -20,7 +20,7 @@ JavaScript work without it, and a C++ run says what is missing.
   switches it.
 - Or click the toolbar icon: the panel opens with examples, and you can type or paste code in it. The code is always editable (editing
   clears the run; **Ctrl+Enter** runs it again), and **⌘V** / **Ctrl+V** anywhere in the panel pastes code or test cases and runs them.
-- **⤢** opens the same thing in a tab, for more room (big call trees, two columns).
+- The **open in a tab** button (top right) opens the same thing in a tab, for more room (big call trees, two columns).
 
 ## What it shows
 
@@ -121,48 +121,62 @@ structs), the call tree, and the story of each line.
 
 ## Files
 
-| File                                   | What it does                                                                                                                          |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/background.ts`                    | The menu item and toolbar button: reads the selection, opens the panel, hands the code over                                           |
-| `src/selection.ts`                     | The function `background.ts` runs in the page to read the selection with its line breaks                                              |
-| `src/panel.ts`, `extension/panel.html` | The side panel (also a tab): takes code from the menu or the ⤢ button                                                                 |
-| `src/visualizer.ts`                    | Replays a trace: the pictures, captions, call tree, code tree, and the player                                                         |
-| `src/story.ts`                         | Turns a trace into a line-by-line story (frames, chapters, captions)                                                                  |
-| `src/tracer.ts`                        | JavaScript: rewrites the code to report each step, runs it in Sval, and records the same trace as `tracer.py`                         |
-| `src/tracer-cpp.ts`                    | C++: compiles the rewritten code with Clang, runs it, and turns its trace into the same steps as `tracer.py`                          |
-| `src/cpp-instrument.ts`                | C++: reads the code with tree-sitter and rewrites it to report each step; also its statement tree, index pointers and a starting call |
-| `src/worker.ts`                        | Runs the tracers off the page's thread; a run that hangs is stopped by terminating the worker                                         |
-| `src/examples.ts`                      | The examples in the panel                                                                                                             |
-| `src/leetcode.ts`                      | LeetCode test cases pasted in the input: read from each way LeetCode shows them, turned into calls, results checked                   |
-| `src/web.ts`, `site/index.html`        | The web build's page: the visualizer without the extension hand-offs, for GitHub Pages                                                |
-| `extension/manifest.json`              | The extension (Manifest V3); `npm run compile` emits compiled `.js` files from `src/` into `extension/`                               |
-| `extension/tracer.py`                  | Python: runs the code under `sys.settrace` and records each step (line, call, return) with the full state; finds pointers and usage   |
-| `extension/vz.hpp`                     | C++: what the rewritten code calls to report a step, and how a value (vector, map, node, ...) is written down                         |
-| `extension/vendor/pyodide/`            | Pyodide 314.0.7 (MPL-2.0), unchanged; see its README                                                                                  |
-| `extension/vendor/tree-sitter/`        | tree-sitter 0.27.2 and its C++ grammar (MIT), unchanged; see its README                                                               |
-| `extension/vendor/clang/`              | Clang for WebAssembly (the YoWASP build of LLVM 22): copied in by `npm run vendor:clang`, not in git; see its README                  |
-| `extension/vendor/sval/`               | Sval 0.6.12 (MIT), with three fixes to its `try` / `finally` and destructuring; see its README                                        |
-| `test/`                                | The TypeScript tests (below), run natively by Node 22                                                                                 |
+| File                                       | What it does                                                                                                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/background.ts`                        | The menu item and toolbar button: reads the selection, opens the panel, hands the code over                                                                       |
+| `src/selection.ts`                         | The function `background.ts` runs in the page to read the selection with its line breaks                                                                          |
+| `src/ui/panel.tsx`, `extension/panel.html` | The side panel (also a tab): takes code from the menu or the open-in-a-tab button                                                                                 |
+| `src/ui/App.tsx`, `src/ui/parts.tsx`       | The page (React + [Cloudflare's Kumo](https://kumo-ui.com)): code editor, input, test cases, caption, output, timeline and controls; runs the code                |
+| `src/ui/mount.tsx`                         | Renders the page, with Kumo's light / dark mode following the system's                                                                                            |
+| `src/styles/app.css`                       | The page's styles: Kumo's tokens and components on Tailwind v4, plus the editor and timeline; built to `extension/style.css`                                      |
+| `src/styles/visualizer.css`                | The pictures' styles (frames, arrays, grids, graphs, trees, call tree, code tree), in Kumo's tokens                                                               |
+| `src/visualizer.ts`                        | The player (`createPlayer`): replays a trace as the pictures, call tree and code tree in the boxes the page gives it, and tells the page what to show around them |
+| `src/story.ts`                             | Turns a trace into a line-by-line story (frames, chapters, captions)                                                                                              |
+| `src/tracer.ts`                            | JavaScript: rewrites the code to report each step, runs it in Sval, and records the same trace as `tracer.py`                                                     |
+| `src/tracer-cpp.ts`                        | C++: compiles the rewritten code with Clang, runs it, and turns its trace into the same steps as `tracer.py`                                                      |
+| `src/cpp-instrument.ts`                    | C++: reads the code with tree-sitter and rewrites it to report each step; also its statement tree, index pointers and a starting call                             |
+| `src/worker.ts`                            | Runs the tracers off the page's thread; a run that hangs is stopped by terminating the worker                                                                     |
+| `src/examples.ts`                          | The examples in the panel                                                                                                                                         |
+| `src/leetcode.ts`                          | LeetCode test cases pasted in the input: read from each way LeetCode shows them, turned into calls, results checked                                               |
+| `src/ui/web.tsx`, `site/index.html`        | The web build's page: the visualizer without the extension hand-offs, for GitHub Pages                                                                            |
+| `extension/manifest.json`                  | The extension (Manifest V3); `npm run compile` emits compiled `.js` files from `src/` into `extension/`                                                           |
+| `extension/tracer.py`                      | Python: runs the code under `sys.settrace` and records each step (line, call, return) with the full state; finds pointers and usage                               |
+| `extension/vz.hpp`                         | C++: what the rewritten code calls to report a step, and how a value (vector, map, node, ...) is written down                                                     |
+| `extension/vendor/pyodide/`                | Pyodide 314.0.7 (MPL-2.0), unchanged; see its README                                                                                                              |
+| `extension/vendor/tree-sitter/`            | tree-sitter 0.27.2 and its C++ grammar (MIT), unchanged; see its README                                                                                           |
+| `extension/vendor/clang/`                  | Clang for WebAssembly (the YoWASP build of LLVM 22): copied in by `npm run vendor:clang`, not in git; see its README                                              |
+| `extension/vendor/sval/`                   | Sval 0.6.12 (MIT), with three fixes to its `try` / `finally` and destructuring; see its README                                                                    |
+| `test/`                                    | The TypeScript tests (below), run natively by Node 22                                                                                                             |
 
 ## Development
 
 `npm install` once, then:
 
-| Command                | What it does                                                                                                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run compile`      | Compiles `src/*.ts` into `extension/*.js` (and `.d.ts` declarations for tests)                                                                                                                        |
-| `npm run format`       | Prettier: rewrites files to the project style (`format:check` only checks)                                                                                                                            |
-| `npm run lint`         | ESLint + typescript-eslint: unused variables, `==`, `let` that should be `const`, and other likely bugs                                                                                               |
-| `npm run typecheck`    | Compiles `src/` and typechecks both `src/` and `test/` with TypeScript                                                                                                                                |
-| `npm test`             | Compiles `src/` and runs unit tests (`test/*.test.ts`, Node's test runner): the tracers, the call tree, the clean-up, language detection, the manifest, every example (C++ is really compiled, ~45 s) |
-| `npm run test:e2e`     | Compiles `src/` and runs end-to-end tests (`test/*.e2e.ts`): loads the unpacked extension in Chrome and drives the panel (needs Chrome; `CHROME_PATH` to point at it)                                 |
-| `npm run check`        | format:check, lint, typecheck and the unit tests, in that order                                                                                                                                       |
-| `npm run vendor:clang` | Copies the C++ compiler from `node_modules/@yowasp/clang` into `extension/vendor/clang/` (~100 MB, not in git; `build` and `build:site` do it first)                                                  |
-| `npm run build`        | Compiles `src/`, vendors Clang, and zips `extension/` into `visualiza.zip`, the Chrome Web Store package                                                                                              |
-| `npm run build:site`   | Compiles `src/`, vendors Clang, and builds `_site/`, the web version for GitHub Pages: `extension/` minus the extension-only files, plus `site/`                                                      |
-| `npm run build:store`  | Zips `store/` into `visualiza-store-assets.zip`, the listing images                                                                                                                                   |
+| Command                | What it does                                                                                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run compile`      | Compiles `src/*.ts` into `extension/*.js` (and `.d.ts` declarations for tests), bundles the page (`src/ui`, React + Kumo) into `extension/panel.js` and `web.js` with esbuild, and builds `extension/style.css` with Tailwind |
+| `npm run dev`          | `compile`, then rebuilds the page and its styles on every change (reload the panel to see them)                                                                                                                               |
+| `npm run format`       | Prettier: rewrites files to the project style (`format:check` only checks)                                                                                                                                                    |
+| `npm run lint`         | ESLint + typescript-eslint: unused variables, `==`, `let` that should be `const`, and other likely bugs                                                                                                                       |
+| `npm run typecheck`    | Compiles `src/` and typechecks both `src/` and `test/` with TypeScript                                                                                                                                                        |
+| `npm test`             | Compiles `src/` and runs unit tests (`test/*.test.ts`, Node's test runner): the tracers, the call tree, the clean-up, language detection, the manifest, every example (C++ is really compiled, ~45 s)                         |
+| `npm run test:e2e`     | Compiles `src/` and runs end-to-end tests (`test/*.e2e.ts`): loads the unpacked extension in Chrome and drives the panel (needs Chrome; `CHROME_PATH` to point at it)                                                         |
+| `npm run check`        | format:check, lint, typecheck and the unit tests, in that order                                                                                                                                                               |
+| `npm run vendor:clang` | Copies the C++ compiler from `node_modules/@yowasp/clang` into `extension/vendor/clang/` (~100 MB, not in git; `build` and `build:site` do it first)                                                                          |
+| `npm run build`        | Compiles `src/`, vendors Clang, and zips `extension/` into `visualiza.zip`, the Chrome Web Store package                                                                                                                      |
+| `npm run build:site`   | Compiles `src/`, vendors Clang, and builds `_site/`, the web version for GitHub Pages: `extension/` minus the extension-only files, plus `site/`                                                                              |
+| `npm run build:store`  | Zips `store/` into `visualiza-store-assets.zip`, the listing images                                                                                                                                                           |
 
 The bundled libraries (`extension/vendor/`) are left out of formatting, linting and type checks.
+
+### The design system
+
+The page uses [Kumo](https://kumo-ui.com), Cloudflare's design system: its components (Button, Select, Tabs, DropdownMenu, Tooltip,
+InputArea, Badge, Banner, Loader, Text) and its semantic colour tokens only (`bg-kumo-base`, `text-kumo-subtle`, `ring-kumo-line`, ...),
+which switch between light and dark by themselves. It follows [Kumo's design rules](https://kumo-ui.com/skill.md): 14px content text
+(headings 16px; 13px monospace), sentence-case headings, no letter-spacing, no bold (semibold for headings, medium for emphasis), rings
+instead of borders next to shadows, no colour transitions on hover, and inline code at 0.9em. The few 12px labels the pictures' fixed
+geometry needs (index numbers under cells, pointer names) are marked `kumo-exception` in `src/styles/visualizer.css`.
 
 [GitHub Actions](.github/workflows) runs `npm run check` on every push and pull request (`ci.yml`), and `pages.yml` publishes `_site/` to GitHub Pages on every push to `main`
 (once: **Settings → Pages → Source: GitHub Actions**).

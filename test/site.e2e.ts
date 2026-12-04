@@ -9,6 +9,7 @@ import { extname, join, normalize } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { lang, pick, picked } from "./ui.ts";
 import { EXAMPLES } from "../extension/examples.js";
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -67,14 +68,14 @@ describe("the web build in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(origin);
     await idle(page);
-    assert.equal(await page.$eval("select#examples", (e) => e.selectedOptions[0]?.textContent), EXAMPLES[0].title);
+    assert.equal(await picked(page, "examples"), EXAMPLES[0].title);
     assert.equal(await page.$eval(".vz-status", (e) => e.textContent), "");
     await page.keyboard.press("End");
     assert.match(await page.$eval(".vz-out", (e) => e.textContent), /Result 5/);
 
-    await page.select("#examples", String(EXAMPLES.findIndex((e) => e.title === "Two Sum (Map)")));
+    await pick(page, "examples", String(EXAMPLES.findIndex((e) => e.title === "Two Sum (Map)")));
     await idle(page);
-    assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "javascript");
+    assert.equal(await lang(page), "javascript");
     assert.equal(await page.$eval(".vz-status", (e) => e.textContent), "");
     await page.close();
   });
@@ -84,9 +85,9 @@ describe("the web build in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(origin);
     await idle(page);
-    await page.select("#examples", String(EXAMPLES.findIndex((e) => e.lang === "cpp" && e.title === "Fibonacci (call tree)")));
+    await pick(page, "examples", String(EXAMPLES.findIndex((e) => e.lang === "cpp" && e.title === "Fibonacci (call tree)")));
     await idle(page);
-    assert.equal(await page.$eval("select.vz-lang", (e) => e.value), "cpp");
+    assert.equal(await lang(page), "cpp");
     assert.equal(await page.$eval(".vz-status", (e) => e.textContent), "");
     await page.keyboard.press("End");
     assert.match(await page.$eval(".vz-out", (e) => e.textContent), /Result 5/);
