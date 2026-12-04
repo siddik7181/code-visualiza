@@ -66,7 +66,7 @@ async function runCode(page, code, input = "") {
   await idle(page);
 }
 /** Pastes text the way ⌘V does: into `sel` (all of it selected), or into the page when sel is null. @param {import("puppeteer-core").Page} page */
-async function paste(page, sel, text) {
+async function paste(page, sel, text, runs = true) {
   await page.evaluate(
     (sel, text) => {
       const box = sel && /** @type {HTMLTextAreaElement} */ document.querySelector(sel);
@@ -82,6 +82,7 @@ async function paste(page, sel, text) {
     sel,
     text,
   );
+  if (!runs) return; // (code pasted into the editor replaces the code; Run runs it)
   await page.waitForFunction(() => !document.querySelector(".vz-run:disabled"));
   await idle(page);
 }
@@ -297,6 +298,27 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     await idle(page);
     await press(page, "End");
     assert.match((await view(page)).out, /Result \[1, 2\] · expected \[2,1\] ✓ same items, in another order/);
+    await page.close();
+  });
+
+  test("the presets follow the code: an example's code (pasted, or typed back) is that example, other code is your code", async () => {
+    const page = await openPanel();
+    const bs = EXAMPLES.find((e) => e.lang === "python" && e.title === "Binary search");
+    const js = EXAMPLES.find((e) => e.title === "Two Sum (Map)");
+    await paste(page, "textarea.vz-editor", "def double(x):\n    return x * 2", false);
+    assert.equal((await view(page)).picker, "Your code");
+    await paste(page, "textarea.vz-editor", `  ${bs.code.replace(/\n/g, "\n  ")}\n`, false); // (indented, as copied out of a page)
+    let v = await view(page);
+    assert.deepEqual([v.picker, v.input, await lang(page)], ["Binary search", bs.input, "python"]);
+    await paste(page, null, js.code); // (on the page: replaces the code and runs)
+    await idle(page);
+    v = await view(page);
+    assert.deepEqual([v.picker, v.input, v.status, await lang(page)], ["Two Sum (Map)", js.input, "", "javascript"]);
+    await page.click("textarea.vz-editor");
+    await page.keyboard.type("x");
+    assert.equal((await view(page)).picker, "Your code");
+    await page.keyboard.press("Backspace");
+    assert.equal((await view(page)).picker, "Two Sum (Map)");
     await page.close();
   });
 
