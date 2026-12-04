@@ -423,7 +423,7 @@ export function App({ examples, tagline, onOpenTab, onReady }: AppProps) {
               <Select.Group key={group}>
                 <Select.GroupLabel>{group}</Select.GroupLabel>
                 {list.map(({ ex, n }) => (
-                  <Select.Option key={n} value={String(n)} className={`vz-option vz-option-${n}`}>
+                  <Select.Option key={n} value={String(n)} className={`vz-option vz-example vz-option-${n}`}>
                     {ex.title}
                   </Select.Option>
                 ))}
