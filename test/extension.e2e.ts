@@ -327,7 +327,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     await idle(page);
     v = await view(page);
     assert.deepEqual([v.picker, v.input, v.status, await lang(page)], ["Two Sum (Map)", js.input, "", "javascript"]);
-    await page.click("textarea.vz-editor");
+    await page.click(".vz-codewrap"); // (the editor's box: the textarea runs on below it when the code is long)
     await page.keyboard.type("x");
     assert.equal((await view(page)).picker, "Your code");
     await page.keyboard.press("Backspace");
