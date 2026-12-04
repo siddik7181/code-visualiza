@@ -4,5 +4,6 @@ extension/*.js
 extension/*.d.ts
 extension/vendor/
 .claude/
+.agents/
 _site/
 extension/style.css
