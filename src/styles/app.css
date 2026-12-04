@@ -37,6 +37,12 @@
     --vz-dur: 320ms;
   }
 
+  /* the code's row: the presets give way (a long title ends in "…") so the run button stays in view. Kumo's Select wraps its button in
+     a grid that can't shrink below the title's width; the button itself is told w-full / shrink (App.tsx). */
+  .vz-head > div:has(> .vz-pick) {
+    min-width: 0;
+  }
+
   /* ---------------------------------------------------------------- the code: the editor lies over its lines */
   .vz-codewrap {
     scroll-behavior: smooth;
