@@ -170,7 +170,6 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     assert.equal(await page.$eval(".vz-line.bad .vz-src", (e) => e.textContent.trim()), "if a[j] > a[j + 1]:");
     assert.equal(await page.$eval(".vz-tag", (e) => e.textContent), "← j became 5 here");
     assert.equal(await page.$eval(".vz-cell.ghost", (e) => e.textContent), "?6");
-    assert.equal(await page.$eval(".vz-seg.error", (e) => e.classList.contains("on")), true);
     await page.close();
   });
 

@@ -1,16 +1,16 @@
 // The pieces of the page around the pictures: the code editor, the caption, the output, the timeline and the controls. Kumo components and
 // tokens throughout (see https://kumo-ui.com); the pictures themselves are drawn by the player (visualizer.ts) in boxes these leave empty.
-import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { Pagination } from "@cloudflare/kumo/components/pagination";
+import { Slider } from "@cloudflare/kumo/components/slider";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Tooltip } from "@cloudflare/kumo/components/tooltip";
 import { cn } from "@cloudflare/kumo/utils";
 import {
-  CaretLeftIcon,
-  CaretRightIcon,
   DotsThreeIcon,
   MonitorIcon,
   MoonIcon,
@@ -302,61 +302,22 @@ export function Output({ view, result, picked }: { view: PlayerView; result: any
 }
 
 // ---------------------------------------------------------------- timeline and controls
-/** The run as a bar cut into its chapters (the passes of the outer loop, a recursion's calls; an error is a red piece at the end): a click
- * or a drag goes there. A piece's label shortens to its number when it's narrow. */
+/** The run as a slider: a click or a drag goes there. */
 function Timeline({ player, view }: { player: Player | null; view: PlayerView }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [widths, setWidths] = useState<number[]>([]);
-  const measure = useCallback(() => {
-    const el = ref.current;
-    if (el) setWidths([...el.children].map((c) => (c as HTMLElement).clientWidth));
-  }, []);
-  useLayoutEffect(measure, [view.chapters, measure]);
-  useEffect(() => {
-    const ro = new ResizeObserver(measure);
-    ro.observe(ref.current);
-    return () => ro.disconnect();
-  }, [measure]);
-  const seek = (e: React.PointerEvent) => {
-    const r = ref.current.getBoundingClientRect();
-    if (r.width && view.frames) player?.goFrame(Math.floor(((e.clientX - r.left) / r.width) * view.frames));
-  };
+  const none = !view.frames;
   return (
-    <div
-      ref={ref}
+    <Slider
+      size="sm"
       className="vz-time"
-      role="slider"
-      aria-label="Where in the run"
-      aria-valuemin={1}
-      aria-valuemax={view.frames}
-      aria-valuenow={view.at + 1}
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        seek(e);
-      }}
-      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && seek(e)}
-    >
-      {view.chapters.map((c, k) => {
-        const on = view.at >= c.at && view.at < c.end;
-        const done = view.at >= c.end ? 1 : view.at < c.at ? 0 : (view.at - c.at + 1) / (c.end - c.at);
-        const w = widths[k] ?? 0;
-        const full = c.label.startsWith("Call") && c.hint ? c.hint : c.label;
-        const short = c.label.match(/\d+$/)?.[0] || (c.error ? "!" : "");
-        return (
-          <span
-            key={k}
-            className={cn("vz-seg", c.error && "error", on && "on")}
-            style={{ flexGrow: c.end - c.at }}
-            title={c.hint ? `${c.label} · ${c.hint}` : c.label}
-            onPointerEnter={() => player?.lightChapter(k)}
-            onPointerLeave={() => player?.lightChapter(null)}
-          >
-            <i style={{ width: `${done * 100}%` }} />
-            <span>{w >= full.length * 8 + 12 ? full : w >= 20 ? short : ""}</span>
-          </span>
-        );
-      })}
-    </div>
+      getAriaLabel={() => "Where in the run"}
+      min={1}
+      max={none ? 2 : view.frames}
+      value={none ? 1 : view.at + 1}
+      disabled={none}
+      onValueChange={(v) => player?.goFrame((v as number) - 1)}
+      // after a drag, the keys go back to the page (the slider would take the arrows, Shift and space for itself)
+      onPointerUp={(e) => e.currentTarget.contains(document.activeElement) && (document.activeElement as HTMLElement).blur()}
+    />
   );
 }
 const Item = ({ label, keys, onClick }: { label: string; keys: string; onClick: () => void }) => (
@@ -365,27 +326,37 @@ const Item = ({ label, keys, onClick }: { label: string; keys: string; onClick: 
     <DropdownMenu.Shortcut>{keys}</DropdownMenu.Shortcut>
   </DropdownMenu.Item>
 );
-/** Back, play, next, where the run is, the timeline, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
+/** The steps as pages: back and next. */
+const STEP_LABELS = { navigation: "Steps", previousPage: "Back (←)", nextPage: "Next (→)" };
+/** Play, back and next, where the run is, the timeline, and a menu of the bigger moves (the ones with keys of their own) and the speed. */
 export function Controls({ player, view }: { player: Player | null; view: PlayerView }) {
   const none = !view.frames;
-  // as wide as this run's longest count, so the timeline doesn't shift as the count grows
+  // the count as wide as this run's longest, so the timeline doesn't shift as it grows
   const digits = String(view.frames || 0).length;
   return (
-    <footer className="vz-controls flex items-center gap-1.5 border-t border-kumo-line bg-kumo-base px-4 py-2 max-[860px]:flex-wrap">
-      <IconButton label="Back (←)" icon={CaretLeftIcon} disabled={none} onClick={() => player?.goFrame(view.at - 1)} />
+    <footer
+      style={{ "--vz-count": `${digits * 2 + 3}ch` } as React.CSSProperties}
+      className="vz-controls flex items-center gap-2 border-t border-kumo-line bg-kumo-base px-4 py-2 max-[860px]:flex-wrap"
+    >
       <IconButton
         label="Play / pause (space)"
         icon={view.playing ? PauseIcon : PlayIcon}
         disabled={none}
         onClick={() => player?.toggle()}
       />
-      <IconButton label="Next (→)" icon={CaretRightIcon} disabled={none} onClick={() => player?.goFrame(view.at + 1)} />
-      <span
-        className="vz-count mx-1.5 shrink-0 font-mono text-sm text-kumo-subtle tabular-nums empty:hidden"
-        style={{ minWidth: `${digits * 2 + 3}ch` }}
+      <Pagination
+        className="vz-steps w-auto shrink-0"
+        page={view.at + 1}
+        perPage={1}
+        totalCount={view.frames}
+        setPage={(p) => player?.goFrame(p - 1)}
+        labels={STEP_LABELS}
       >
-        {view.frames ? `${view.at + 1} / ${view.frames}` : ""}
-      </span>
+        <Pagination.Controls controls="simple" className="grow-0" />
+        <Pagination.Info className="vz-count mx-1.5 min-w-(--vz-count) font-mono whitespace-nowrap tabular-nums empty:hidden">
+          {({ page, totalCount }) => (totalCount ? `${page} / ${totalCount}` : "")}
+        </Pagination.Info>
+      </Pagination>
       <Timeline player={player} view={view} />
       <DropdownMenu>
         <DropdownMenu.Trigger

@@ -156,71 +156,14 @@
   }
 
   /* ---------------------------------------------------------------- the timeline */
-  /* the run, cut into its chapters: a thin track each, filled up to where it is (a knob there), its name under it */
+  /* Kumo's slider, its min / max row and the value under the thumb left out (the count is by the buttons) */
   .vz-time {
     flex: 1;
     min-width: 60px;
-    display: flex;
-    gap: 4px;
-    height: 32px;
-    cursor: pointer;
-    touch-action: none;
-    user-select: none;
   }
-  .vz-seg {
-    position: relative;
-    flex: 1 1 0;
-    min-width: 3px;
-  }
-  .vz-seg::before,
-  .vz-seg i {
-    content: "";
-    position: absolute;
-    top: 6px;
-    left: 0;
-    height: 4px;
-    border-radius: 2px;
-  }
-  .vz-seg::before {
-    right: 0;
-    background: var(--color-kumo-fill);
-  }
-  .vz-seg i {
-    width: 0;
-    background: var(--color-kumo-brand);
-  }
-  .vz-seg.on i::after {
-    content: "";
-    position: absolute;
-    right: -6px;
-    top: -4px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    border: 2px solid var(--color-kumo-brand);
-    background: var(--color-kumo-base);
-  }
-  .vz-seg.error::before {
-    background: var(--color-kumo-danger-tint);
-  }
-  .vz-seg.error i {
-    background: var(--color-kumo-danger);
-  }
-  .vz-seg.error.on i::after {
-    border-color: var(--color-kumo-danger);
-  }
-  .vz-seg span {
-    position: absolute;
-    inset: 14px 0 0;
-    text-align: center;
-    font: var(--text-sm) / 16px var(--font-mono);
-    color: var(--text-color-kumo-subtle);
-    white-space: nowrap;
-    overflow: hidden;
-  }
-  .vz-seg.on span {
-    color: var(--text-color-kumo-default);
-    font-weight: 500;
+  .vz-time > :last-child,
+  .vz-time .top-full {
+    display: none;
   }
 
   /* ---------------------------------------------------------------- one column (the side panel, a phone) */
