@@ -651,6 +651,8 @@ class ArrayView {
 // (dashed, shaded, faded), and a cell's tooltip says what a quiet mark means.
 /** the widest value (in ch, capped) each variable chip has shown this run: its room only grows */
 const chipRoom = new WeakMap();
+/** the key of a call's one picture of its nodes (lists, trees) in its views (the others are keyed by their variable) */
+const NODES = "#nodes";
 const MARKS = ["cmp", "swp", "rd", "wr", "unfilled", "held", "path", "seen", "front", "slice"];
 const QUIET = {
   unfilled: "not written yet",
@@ -960,6 +962,11 @@ class SetView {
   }
 }
 
+/** A fresh id for a picture's arrowhead marker: url(#id) finds the document's first element with the id, so two pictures sharing one would
+ * both use the first's (which may be in a caller's card that's hidden, or gone). */
+let markerSeq = 0;
+const markerId = () => `vz-arrow-${++markerSeq}`;
+
 // A heap (a list the code passes to heapq): the same list drawn as the binary tree it stands for (children of i at 2i+1, 2i+2),
 // with the list itself underneath. The smallest item is always at the top.
 class HeapView {
@@ -1021,7 +1028,7 @@ class HeapView {
     }
     items.forEach((text, i) => {
       const e = this.nodes[i];
-      e.style.transform = `translate(${pos[i][0] - R - 1}px, ${pos[i][1] - R - 1}px)`;
+      e.style.transform = `translate(${pos[i][0] - 17}px, ${pos[i][1] - 17}px)`; // (the node is 34px: centred on its place)
       if (e.firstChild.textContent !== text) {
         if (e.firstChild.textContent && animate) flash(e);
         e.firstChild.textContent = text;
@@ -1216,12 +1223,12 @@ class GraphView {
   el: HTMLElement;
   svg: SVGElement;
   nodeEls: Map<any, HTMLElement>;
+  arrow = markerId();
   constructor() {
     this.el = el("div", "vz-nodes vz-graph");
     this.svg = svgEl("svg");
     this.svg.classList.add("vz-links");
-    this.svg.innerHTML =
-      '<defs><marker id="vz-garrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>';
+    this.svg.innerHTML = `<defs><marker id="${this.arrow}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>`;
     this.el.append(this.svg);
     this.nodeEls = new Map();
   }
@@ -1262,7 +1269,7 @@ class GraphView {
       const p = svgEl("path");
       p.setAttribute("class", "vz-link");
       p.setAttribute("d", bend ? `M${sx},${sy} Q${mx},${my} ${ex},${ey}` : `M${sx},${sy} L${ex},${ey}`);
-      if (!both) p.setAttribute("marker-end", "url(#vz-garrow)");
+      if (!both) p.setAttribute("marker-end", `url(#${this.arrow})`);
       const on = !!edge && ((edge[0] === a && edge[1] === b) || (both && edge[0] === b && edge[1] === a));
       p.classList.toggle("cur", on);
       items.push(p);
@@ -1292,7 +1299,7 @@ class GraphView {
         this.nodeEls.set(id, e);
       }
       const [x, y] = pos.get(id);
-      e.style.transform = `translate(${x - R - 2}px, ${y - R - 2}px)`;
+      e.style.transform = `translate(${x - 17}px, ${y - 17}px)`; // (the node is 34px: centred on its place, where the edges end)
       const names = labels.get(id) || [];
       e.children[1].textContent = names.join(", ");
       // add data-var to label and node for hover linking
@@ -1327,16 +1334,58 @@ class NodesView {
   el: HTMLElement;
   svg: SVGSVGElement;
   nodeEls: Map<any, HTMLElement>;
-  slots: Map<any, number>;
+  /** a list's nodes in the order they're drawn, every node seen this run (one not drawn now keeps its place for when it's back) */
+  order: any[];
+  /** nodes placed while linked to nothing (a dummy head before its .next is set): placed again, by their neighbour, once linked */
+  floating: Set<any>;
+  /** room kept left of the first node for the names above it (`self.head`): it only grows, so the nodes never shift */
+  padX = 0;
+  arrow = markerId();
   constructor() {
     this.el = el("div", "vz-nodes");
     this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     this.svg.classList.add("vz-links");
-    this.svg.innerHTML =
-      '<defs><marker id="vz-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>';
+    this.svg.innerHTML = `<defs><marker id="${this.arrow}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>`;
     this.el.append(this.svg);
     this.nodeEls = new Map();
-    this.slots = new Map(); // node id -> place in a chain
+    this.order = [];
+    this.floating = new Set();
+  }
+  /** A list's places: kept between steps, so relinking (reversing a list) is seen as arrows turning. Nodes the list hasn't had are placed
+   * in their own order (from a list's first node along .next, so a list that shows up whole, or is first seen at its end, reads in order),
+   * each next to the node it links to: after the node whose .next it is, else before its own .next (a list built from its tail, a dummy
+   * head, a node inserted in the middle), else at the end. Returns node id -> its place. */
+  place(ids: any[], heap: any) {
+    const live = new Set(ids);
+    const nextOf = (id) => {
+      const v = attr(heap[id], "next");
+      return isRef(v) && live.has(v.r) && v.r !== id ? v.r : null;
+    };
+    const prevs = new Map<any, any[]>(); // node -> the nodes whose .next it is (two, where a cycle comes back)
+    for (const id of ids) if (nextOf(id) !== null) prevs.set(nextOf(id), [...(prevs.get(nextOf(id)) || []), id]);
+    const linked = (id) => nextOf(id) !== null || prevs.has(id);
+    const want = new Set(ids.filter((id) => !this.order.includes(id) || (this.floating.has(id) && linked(id))));
+    const todo = [];
+    const walk = (id) => {
+      for (; id !== null && want.has(id); id = nextOf(id)) {
+        want.delete(id);
+        todo.push(id);
+      }
+    };
+    for (const id of ids) if (!prevs.has(id)) walk(id);
+    for (const id of ids) walk(id); // (a cycle: from where it was found)
+    for (const id of todo) {
+      if (this.order.includes(id)) this.order.splice(this.order.indexOf(id), 1);
+      const pv = (prevs.get(id) || []).find((x) => this.order.includes(x)),
+        nx = nextOf(id);
+      let at = this.order.length;
+      if (pv !== undefined) at = this.order.indexOf(pv) + 1;
+      else if (nx !== null && this.order.includes(nx)) at = this.order.indexOf(nx);
+      this.order.splice(at, 0, id);
+      if (linked(id)) this.floating.delete(id);
+      else this.floating.add(id);
+    }
+    return new Map(this.order.filter((id) => live.has(id)).map((id, k) => [id, k]));
   }
   update(roots, heap, labels, animate, path = new Set()) {
     // every node reachable from the roots
@@ -1376,8 +1425,16 @@ class NodesView {
         pos.set(id, [x++ * 40 + 24, d * 58 + 34]);
         visit(isRef(r) && r.r, d + 1, guard);
       };
+      // from the tree's own root: a node no other node has as a child (a variable may point into the tree before its root does, as when
+      // a tree is built from its leaves up); then any other root (a cycle)
+      const below = new Set();
+      for (const id of ids)
+        for (const k of ["left", "right"]) {
+          const c = attr(heap[id], k);
+          if (isRef(c)) below.add(c.r);
+        }
       const guard = new Set();
-      for (const r of roots) if (!guard.has(r)) visit(r, 0, guard);
+      for (const r of [...ids.filter((id) => !below.has(id)), ...roots]) if (!guard.has(r)) visit(r, 0, guard);
       ids.forEach((id) => !pos.has(id) && pos.set(id, [x++ * 40 + 24, 34]));
     } else if (graph) {
       const n = ids.length,
@@ -1388,19 +1445,19 @@ class NodesView {
           rad + 34 + rad * Math.sin((2 * Math.PI * i) / n - Math.PI / 2),
         ]),
       );
-    } else {
-      for (const id of ids) if (!this.slots.has(id)) this.slots.set(id, this.slots.size);
-      const order = [...ids].sort((a, b) => this.slots.get(a) - this.slots.get(b));
-      order.forEach((id, i) => pos.set(id, [i * 64 + 26, 56]));
     }
-    const W = Math.max(...[...pos.values()].map((p) => p[0]), 0) + 34,
-      H = Math.max(...[...pos.values()].map((p) => p[1]), 0) + (tree || graph ? 30 : 46);
-    this.el.style.width = `${W}px`;
-    this.el.style.height = `${H}px`;
-    this.svg.setAttribute("width", String(W));
-    this.svg.setAttribute("height", String(H));
-    // links
+    const slot = tree || graph ? new Map() : this.place(ids, heap);
+    if (!tree && !graph) for (const [id, k] of slot) pos.set(id, [k * 64 + 26, 56]);
+    // the names above a node are centred on it: a long one over the first node would run out of the picture's left edge (and its box
+    // clips it), so the nodes move right by what the widest such name needs (~7.3px a character at 12px monospace)
+    const nameHalf = (id) => ((labels.get(id) || []).join(", ").length * 7.3) / 2;
+    this.padX = Math.max(this.padX, ...ids.map((id) => Math.ceil(nameHalf(id) - pos.get(id)[0] + 2)));
+    if (this.padX > 0) for (const [id, [x, y]] of pos) pos.set(id, [x + this.padX, y]);
+    // links. A tree's and a graph's are straight; a list's go straight to the next place, and otherwise arc out of the row so they never
+    // run through the nodes between: a link forward past other nodes under the row, one back (to the left: a reversed list) over it, a
+    // prev / random link (dashed) under it; the farther it goes, the higher the arc, so two arcs don't lie on top of each other
     const paths = [];
+    let under = 0; // how far the arcs under a list's row reach below its nodes
     for (const id of ids) {
       const [x1, y1] = pos.get(id);
       for (const k of LINKS) {
@@ -1409,30 +1466,44 @@ class NodesView {
         for (const t of targets) {
           if (!pos.has(t)) continue;
           const [x2, y2] = pos.get(t);
-          const dx = x2 - x1,
-            dy = y2 - y1,
-            d = Math.hypot(dx, dy) || 1;
-          const sx = x1 + (dx / d) * R,
-            sy = y1 + (dy / d) * R,
-            ex = x2 - (dx / d) * (R + 2),
-            ey = y2 - (dy / d) * (R + 2);
-          const back = !tree && !graph && x2 <= x1;
-          const bend = k === "prev" || k === "random" ? 26 : back ? -30 : Math.abs(this.slots.get(t) - this.slots.get(id)) > 1 ? -22 : 0;
-          const cls = `vz-link ${k === "random" || k === "prev" || k === "parent" ? "dash" : ""}`;
-          if (tree || graph || !bend)
+          const dashed = k === "random" || k === "prev" || k === "parent";
+          const cls = `vz-link ${dashed ? "dash" : ""}`;
+          const arrow = graph && k === "neighbors" ? "" : `url(#${this.arrow})`;
+          const places = tree || graph ? 0 : slot.get(t) - slot.get(id);
+          if (t === id) {
+            // (a node that links to itself: a loop over it)
             paths.push(
-              `<path class="${cls}" d="M${sx},${sy} L${ex},${ey}" marker-end="${graph && k === "neighbors" ? "" : "url(#vz-arrow)"}"/>`,
+              `<path class="${cls}" d="M${x1 - 8},${y1 - R + 2} C${x1 - 24},${y1 - R - 28} ${x1 + 24},${y1 - R - 28} ${x1 + 8},${y1 - R + 2}" marker-end="${arrow}"/>`,
             );
-          else {
-            const mx = (x1 + x2) / 2,
-              my = y1 + bend * (back || bend > 0 ? -1 : 1) * -1;
-            paths.push(
-              `<path class="${cls}" d="M${x1},${y1 + (bend > 0 ? R : -R)} Q${mx},${my + (bend > 0 ? R : -R)} ${x2},${y2 + (bend > 0 ? R : -R)}" marker-end="url(#vz-arrow)"/>`,
-            );
+            continue;
           }
+          if (tree || graph || (places === 1 && !dashed)) {
+            const dx = x2 - x1,
+              dy = y2 - y1,
+              d = Math.hypot(dx, dy) || 1;
+            const sx = x1 + (dx / d) * R,
+              sy = y1 + (dy / d) * R,
+              ex = x2 - (dx / d) * (R + 2),
+              ey = y2 - (dy / d) * (R + 2);
+            paths.push(`<path class="${cls}" d="M${sx},${sy} L${ex},${ey}" marker-end="${arrow}"/>`);
+            continue;
+          }
+          const below = dashed || places > 1;
+          const lift = 24 + 8 * Math.min(Math.abs(places) - 1, 4); // (the control point's distance from the row: the arc reaches half of it)
+          const edge = below ? R : -R;
+          if (below) under = Math.max(under, lift / 2);
+          paths.push(
+            `<path class="${cls}" d="M${x1},${y1 + edge} Q${(x1 + x2) / 2},${y1 + edge + (below ? lift : -lift)} ${x2},${y2 + edge}" marker-end="${arrow}"/>`,
+          );
         }
       }
     }
+    const W = Math.max(...[...pos.values()].map((p) => p[0]), ...ids.map((id) => pos.get(id)[0] + nameHalf(id) - 16), 0) + 34,
+      H = Math.max(...[...pos.values()].map((p) => p[1]), 0) + (tree || graph ? 30 : Math.max(46, R + under + 8));
+    this.el.style.width = `${W}px`;
+    this.el.style.height = `${H}px`;
+    this.svg.setAttribute("width", String(W));
+    this.svg.setAttribute("height", String(H));
     this.svg.querySelectorAll(".vz-link").forEach((p) => p.remove());
     this.svg.insertAdjacentHTML("beforeend", paths.join(""));
     // nodes
@@ -2887,7 +2958,11 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       if (kind === "nodes" && isRef(v) && [...shownRefs].some((r: any) => heap[r] && isNode(heap[r]))) continue; // one picture for all nodes
       if (isRef(v)) shownRefs.add(v.r);
       seenNames.add(name);
-      let item = fe.views.get(name);
+      // (all the call's nodes are one picture, whichever variable names it now: when that one becomes None, as `head` does at the end of
+      // `while head`, the picture stays, with its nodes in their places)
+      const key = kind === "nodes" ? NODES : name;
+      seenNames.add(key);
+      let item = fe.views.get(key);
       if (!item || item.kind !== kind) {
         item?.wrap.remove();
         const VIEWS = {
@@ -2910,7 +2985,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
         if (view) wrap.append(h("div.vz-scroll", {}, view.el));
         else wrap.append(h("div.vz-objbody"));
         item = { kind, view, wrap, label, alias: new Set() };
-        fe.views.set(name, item);
+        fe.views.set(key, item);
         if (animate) wrap.classList.add("enter");
       }
       if (fe.structs.children[order] !== item.wrap) fe.structs.insertBefore(item.wrap, fe.structs.children[order] || null);
@@ -3124,6 +3199,8 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
           const xo = objOf(x, heap);
           if (xo && isNode(xo)) roots.push(x.r);
           if (xo && xo.t === "dict") xo.kv.forEach(([, y]) => isRef(y) && isNode(heap[y.r]) && roots.push(y.r));
+          // (nodes kept in a list, a stack or a queue: drawn even when no variable reaches them)
+          if (xo && ["list", "tuple", "deque"].includes(xo.t)) xo.v.forEach((y) => isRef(y) && isNode(heap[y.r]) && roots.push(y.r));
         }
         item.view.update(roots, heap, nodeLabels, animate, new Set(outerNodes));
         // track variables drawn as node labels
@@ -3178,9 +3255,9 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
       const scroll = item.wrap.querySelector(".vz-scroll, .vz-objbody");
       if (scroll) scroll.style.display = isEmpty ? "none" : "";
     }
-    // when the current call has no node variables (e.g. root is None) but outer frames do, still draw the tree
-    if (isTop && outerNodes.length > 0 && ![...fe.views.values()].some((x) => x.kind === "nodes")) {
-      const key = "#outer-nodes";
+    // when the current call has no node variables (e.g. root is None) but outer frames do, still draw the tree (in the same picture)
+    if (isTop && outerNodes.length > 0 && !seenNames.has(NODES)) {
+      const key = NODES;
       seenNames.add(key);
       // find the outermost caller's variable name for these nodes
       let outerName = "";
@@ -3195,7 +3272,8 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
         if (outerName) break;
       }
       let item = fe.views.get(key);
-      if (!item) {
+      if (!item || item.kind !== "nodes") {
+        item?.wrap.remove();
         const view = new NodesView();
         const label = h("div.vz-sname");
         const wrap = h("div.vz-struct", {}, label, h("div.vz-scroll", {}, view.el));
