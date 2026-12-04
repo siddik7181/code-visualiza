@@ -120,6 +120,9 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const v = await view(page);
     assert.deepEqual([v.picker, v.input, v.count, v.status], ["Fibonacci (call tree)", "fib(5)", "1 / 45", ""]);
     assert.deepEqual(await shows(page), { code: true, tree: false }); // (the code tree is off until switched on)
+    // the code in colour (its grammar loaded from the extension's own files): "def" is a keyword
+    await page.waitForSelector(".vz-src > span");
+    assert.equal(await page.$eval(".vz-src > span", (e) => [e.textContent, !!e.style.getPropertyValue("--vz-dark")].join()), "def,true");
     assert.equal(await page.$eval("div.vz-calls", (e) => e.hidden), false); // recursion: its call tree is part of the data
     await press(page, "End");
     assert.match((await view(page)).out, /Result 5/);

@@ -18,7 +18,7 @@ JavaScript work without it, and a C++ run says what is missing.
 
 - Select code on a page → right-click → **Explain this with Visualiza**. The language is told from the code; the menu above the editor
   switches it.
-- Or click the toolbar icon: the panel opens with examples, and you can type or paste code in it. The code is always editable (editing
+- Or click the toolbar icon: the panel opens with examples, and you can type or paste code in it. The code is always editable, in colour (editing
   clears the run; **Ctrl+Enter** runs it again), and **⌘V** / **Ctrl+V** anywhere in the panel pastes code or test cases and runs them.
 - The **open in a tab** button (top right) opens the same thing in a tab, for more room (big call trees, two columns).
 
@@ -127,6 +127,7 @@ structs), the call tree, and the story of each line.
 | `src/selection.ts`                         | The function `background.ts` runs in the page to read the selection with its line breaks                                                                          |
 | `src/ui/panel.tsx`, `extension/panel.html` | The side panel (also a tab): takes code from the menu or the open-in-a-tab button                                                                                 |
 | `src/ui/App.tsx`, `src/ui/parts.tsx`       | The page (React + [Cloudflare's Kumo](https://kumo-ui.com)): code editor, input, test cases, caption, output, timeline and controls; runs the code                |
+| `src/ui/highlight.ts`                      | The code's colours (Shiki, in Kumo's themes), built apart into `extension/highlight/`, each language's grammar loaded when it first shows                         |
 | `src/ui/mount.tsx`                         | Renders the page, with Kumo's light / dark mode following the system's                                                                                            |
 | `src/styles/app.css`                       | The page's styles: Kumo's tokens and components on Tailwind v4, plus the editor and timeline; built to `extension/style.css`                                      |
 | `src/styles/visualizer.css`                | The pictures' styles (frames, arrays, grids, graphs, trees, call tree, code tree), in Kumo's tokens                                                               |
