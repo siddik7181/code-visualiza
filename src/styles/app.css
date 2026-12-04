@@ -215,3 +215,12 @@
     }
   }
 }
+
+/* The examples picker: its 35 examples would run to the bottom of the screen, so it scrolls in a box of about twelve rows (less when there
+   is less room below the button). Kumo's Select takes no class for its popup (portalled to <body>), so it's found by its options; in the
+   utilities layer, with a more specific selector, to win over the popup's own max-h-[var(--available-height)]. */
+@layer utilities {
+  [role="presentation"]:has(> [role="listbox"] .vz-example) {
+    max-height: min(var(--available-height), 400px);
+  }
+}
