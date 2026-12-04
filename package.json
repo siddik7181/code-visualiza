@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "compile": "tsc -p tsconfig.build.json && node scripts/build-ui.mjs && npm run css",
     "css": "tailwindcss -i src/styles/app.css -o extension/style.css --minify",
-    "dev": "tsc -p tsconfig.build.json && npm run css && (node scripts/build-ui.mjs --watch & tailwindcss -i src/styles/app.css -o extension/style.css --watch)",
+    "dev": "node scripts/dev.mjs",
     "typecheck": "npm run compile && tsc -p tsconfig.json",
     "test": "npm run compile && node --test --test-reporter=spec test/*.test.ts",
     "test:e2e": "npm run compile && node --test --test-reporter=spec test/*.e2e.ts",
