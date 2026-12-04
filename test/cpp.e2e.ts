@@ -23,7 +23,7 @@ const errors = [];
 const idle = (page) =>
   page.waitForFunction(
     () =>
-      (!document.querySelector(".vz-run:disabled") && document.querySelector(".vz-count")?.textContent.includes("/")) ||
+      (!document.querySelector(".vz-play:disabled") && document.querySelector(".vz-count")?.textContent.includes("/")) ||
       document.querySelector(".vz-status.err")?.textContent,
     { timeout: 120_000 }, // (the first C++ run loads the compiler)
   );
@@ -93,7 +93,7 @@ describe("C++ in the extension in Chrome", { skip: !existsSync(CHROME) && `no Ch
     await pick(page, "vz-lang", "cpp");
     await fill(page, "textarea.vz-editor", "int main() {\n    int x = ;\n    return x;\n}");
     await fill(page, "textarea.vz-input", "");
-    await page.click(".vz-run");
+    await page.click(".vz-play");
     await idle(page);
     assert.match((await state(page)).status, /^line 2: expected expression/);
     await page.close();

@@ -46,7 +46,8 @@ function worker() {
   w.onerror = (e) => {
     e.preventDefault();
     kill(b);
-    for (const done of b.waiting.values()) done({ error: "The code runner couldn't start, or ran out of memory. Press Run to try again." });
+    for (const done of b.waiting.values())
+      done({ error: "The code runner couldn't start, or ran out of memory. Press play to try again." });
     b.waiting.clear();
   };
   return box;

@@ -35,7 +35,7 @@ async function openPanel(viewport = SIDE_PANEL, hash = "") {
 const idle = (page) =>
   page.waitForFunction(
     () =>
-      (!document.querySelector(".vz-run:disabled") && document.querySelector(".vz-count")?.textContent.includes("/")) ||
+      (!document.querySelector(".vz-play:disabled") && document.querySelector(".vz-count")?.textContent.includes("/")) ||
       document.querySelector(".vz-status.err")?.textContent,
     { timeout: 90_000 },
   );
@@ -67,7 +67,7 @@ const clickText = (page, sel, start) =>
 async function runCode(page, code, input = "") {
   await fill(page, "textarea.vz-editor", code);
   await fill(page, "textarea.vz-input", input);
-  await page.click(".vz-run");
+  await page.click(".vz-play");
   await idle(page);
 }
 /** Pastes text the way ⌘V does: into `sel` (all of it selected), or into the page when sel is null. @param {import("puppeteer-core").Page} page */
@@ -88,7 +88,7 @@ async function paste(page, sel, text, runs = true) {
     text,
   );
   if (!runs) return; // (code pasted into the editor replaces the code; Run runs it)
-  await page.waitForFunction(() => !document.querySelector(".vz-run:disabled"));
+  await page.waitForFunction(() => !document.querySelector(".vz-play:disabled"));
   await idle(page);
 }
 /** @param {import("puppeteer-core").Page} page @param {import("puppeteer-core").KeyInput} key */
@@ -190,7 +190,7 @@ describe("the extension in Chrome", { skip: !existsSync(CHROME) && `no Chrome at
     const treeOff = () => page.$$eval("[role=tab].vz-tab", (bs) => (bs.at(-1) as HTMLButtonElement).disabled);
     await fill(page, "textarea.vz-editor", "def fib(n):\n    return n"); // edited: no run of this code, so no tree of it yet
     assert.equal(await treeOff(), true);
-    await page.click(".vz-run");
+    await page.click(".vz-play");
     await idle(page);
     assert.equal(await treeOff(), false);
     await page.close();
