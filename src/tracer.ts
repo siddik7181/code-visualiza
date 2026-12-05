@@ -690,9 +690,12 @@ function operandInfo(n) {
   return {};
 }
 
+/** A midpoint: (lo + hi) >> 1, Math.floor((lo + hi) / 2), lo + ((hi - lo) >> 1): halving something made of two different names
+ * (Math.floor(k / 2) isn't one). */
 const midpoint = (n) => {
   let found = false;
-  walk(n, (x) => {
+  const names = new Set<string>();
+  walk(n, (x, p) => {
     if (x.type === "BinaryExpression" && (x.operator === ">>" || x.operator === ">>>")) found = true;
     if (
       x.type === "CallExpression" &&
@@ -701,9 +704,43 @@ const midpoint = (n) => {
       /floor|trunc/.test(x.callee.property.name)
     )
       found = true;
+    if (x.type === "Identifier" && x.name !== "Math" && !(p?.type === "MemberExpression" && p.property === x && !p.computed))
+      names.add(x.name);
   });
-  return found;
+  return found && names.size >= 2;
 };
+const LOOPS = new Set(["ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "DoWhileStatement"]);
+/** [bound, moving]: the names a function (or the program's top level) binds, and the ones among them that move during a call: a loop's
+ * variable, one changed with += / ++ or by a function inside it, bound more than once or inside a loop (as tracer.py's movement()). A
+ * name bound once and never changed keeps one value through a call: a size, an offset. */
+function movement(fn): [Set<string>, Set<string>] {
+  const count = new Map<string, number>(),
+    moving = new Set<string>();
+  const bind = (names: string[], moves: boolean) =>
+    names.forEach((x) => {
+      count.set(x, (count.get(x) || 0) + 1);
+      if (moves) moving.add(x);
+    });
+  const changes = (n) => (n.type === "UpdateExpression" ? bound(n.argument) : n.type === "AssignmentExpression" ? bound(n.left) : []);
+  if (FUNCTIONS.has(fn.type)) bind(fn.params.flatMap(bound), false);
+  (function visit(n, inLoop) {
+    for (const c of kids(n)) {
+      if (FUNCTIONS.has(c.type) || c.type === "ClassDeclaration" || c.type === "ClassExpression") {
+        walk(c, (x) => changes(x).forEach((y) => moving.add(y))); // (a closure that changes one of its names)
+        continue;
+      }
+      const loop = inLoop || LOOPS.has(n.type);
+      if (c.type === "VariableDeclarator") bind(bound(c.id), loop);
+      else if (c.type === "AssignmentExpression") bind(bound(c.left), loop || c.operator !== "=");
+      else if (c.type === "UpdateExpression") bind(bound(c.argument), true);
+      else if ((c.type === "ForOfStatement" || c.type === "ForInStatement") && c.left.type !== "VariableDeclaration")
+        bind(bound(c.left), true);
+      visit(c, loop);
+    }
+  })(fn, false);
+  for (const [x, k] of count) if (k > 1) moving.add(x);
+  return [new Set(count.keys()), moving];
+}
 
 const isStatement = (n) => /Statement$|^VariableDeclaration$/.test(n.type) && n.type !== "BlockStatement";
 /** What each line reads and writes, and how variables point into each other (the format tracer.py's links() writes): "acc": each item
@@ -773,10 +810,46 @@ function links(fn, idx, lineOf) {
 function analyse(ast, src) {
   const lineOf = lineIndex(src);
   const out: Record<string, any> = {};
-  const scopes: [string, any][] = [["<module>", { type: "Program", body: ast.body.filter((s) => !definition(s)), start: 0, end: 0 }]];
+  const top = { type: "Program", body: ast.body.filter((s) => !definition(s)), start: 0, end: 0 };
+  const scopes: [string, any][] = [["<module>", top]];
+  // each function, the function it's defined in (where its free names are bound), and whether it's a design problem's method
+  // (X.prototype.m = function, a method of a class other than Solution)
+  const outer = new Map(),
+    method = new Set();
+  (function chain(n, p, around, cls) {
+    let next = around;
+    if (FUNCTIONS.has(n.type)) {
+      scopes.push([nameOf(n, p), n]);
+      outer.set(n, around);
+      if ((cls && cls !== "Solution") || (p?.type === "AssignmentExpression" && /\.prototype\./.test(src.slice(p.left.start, p.left.end))))
+        method.add(n);
+      next = n;
+    }
+    const c = n.type === "ClassDeclaration" || n.type === "ClassExpression" ? n.id?.name || "(class)" : FUNCTIONS.has(n.type) ? null : cls;
+    for (const k of kids(n)) chain(k, n, next, c);
+  })(ast, null, top, null);
+  // A function the code calls or passes along (a helper, a recursion, a callback) gets other values in each call, and so does a design
+  // problem's method (the input calls it again and again), so none of their names counts as fixed. The one the input calls once, or
+  // the top level, keeps a size it's given (k) through the run.
+  const used = new Set<string>();
   walk(ast, (n, p) => {
-    if (FUNCTIONS.has(n.type)) scopes.push([nameOf(n, p), n]);
+    if (n.type !== "Identifier" || !p) return;
+    if (p.type === "VariableDeclarator" && p.id === n) return; // (its own name, where it's defined)
+    if (FUNCTIONS.has(p.type) && p.id === n) return;
+    used.add(n.name);
   });
+  const moves = new Map(scopes.map(([, fn]) => [fn, movement(fn)]));
+  const varies = (fn, scope) => fn !== top && (used.has(scope) || method.has(fn));
+  const scopeName = new Map(scopes.map(([name, fn]) => [fn, name]));
+  /** Whether x keeps one value through a call of fn (where x is bound: fn, or a function around it): then it's a size or an offset, not a
+   * place in a list, even when it's part of an index (nums[i + 1 - k]) or a slice's end (nums.slice(0, k)). */
+  const fixed = (fn, x) => {
+    for (let f = fn; f; f = f === top ? null : outer.get(f) || top) {
+      const [bound, moving] = moves.get(f);
+      if (bound.has(x)) return !varies(f, scopeName.get(f)) && !moving.has(x);
+    }
+    return false;
+  };
   const usage: Record<string, { calls: Record<string, Set<string>>; inplace: Set<string>; swaps: Set<string> }> = {};
   for (const [scope, fn] of scopes) {
     const idx: Record<string, Set<string>> = {},
@@ -808,9 +881,14 @@ function analyse(ast, src) {
               kind: "get",
             });
           }
-          // nums[(lo + hi) >> 1]: lo and hi are index variables (complex expression)
-          walk(n.property, (x) => {
-            if (x.type === "Identifier") add(idx, target(n.object), x.name);
+          // nums[(lo + hi) >> 1]: lo and hi are index variables; nums[i + 1 - k]: i is, k (a size, fixed) isn't
+          const mid = midpoint(n.property);
+          idx[target(n.object)] ||= new Set();
+          walk(n.property, (x, xp) => {
+            if (x.type !== "Identifier" || x.name === "Math") return;
+            if (xp?.type === "MemberExpression" && xp.property === x && !xp.computed) return; // (a property: nums.length)
+            if (xp?.type === "CallExpression" && xp.callee === x) return; // (a function called)
+            if (mid || !fixed(fn, x.name)) add(idx, target(n.object), x.name);
           });
         }
       }
@@ -828,7 +906,7 @@ function analyse(ast, src) {
           probes.push({ on, line: lineOf(n.start), e: expr(a), text: src.slice(a.start, a.end), kind: "get" });
         }
         if (["slice", "subarray", "substring"].includes(m))
-          n.arguments.filter((x) => x.type === "Identifier").forEach((x) => add(idx, on, x.name));
+          n.arguments.filter((x) => x.type === "Identifier" && !fixed(fn, x.name)).forEach((x) => add(idx, on, x.name)); // (not .slice(0, k))
         // arr.forEach((x, i) => ...): i walks over arr
         const cb = n.arguments.find((x) => FUNCTIONS.has(x.type));
         if (cb && ["forEach", "map", "filter", "some", "every", "findIndex", "reduce"].includes(m)) {
@@ -899,14 +977,16 @@ function analyse(ast, src) {
             add(derived, assigned[0].name, x.name);
         });
       }
-      // n = array.length: n is the length of array, so it's an index/pointer (used as upper bound)
+      // n = array.length: n is the length of array, its end. Not a count that starts there and then goes its own way (live = h.length,
+      // then live++): that one isn't a place in the array
       if (
         assigned &&
         assigned[0].type === "Identifier" &&
         assigned[1]?.type === "MemberExpression" &&
         !assigned[1].computed &&
         assigned[1].property.name === "length" &&
-        target(assigned[1].object)
+        target(assigned[1].object) &&
+        !moves.get(fn)[1].has(assigned[0].name)
       ) {
         add(idx, target(assigned[1].object), assigned[0].name);
       }

@@ -91,6 +91,58 @@ const paramNames = (/** @type {Node} */ params) =>
   kids(params).flatMap((p) => (p.type === "parameter_declaration" || p.type === "optional_parameter_declaration" ? namesOf(p) : []));
 
 const isStatic = (/** @type {Node} */ c) => c.type === "storage_class_specifier" && c.text === "static";
+
+const LOOPS = new Set(["for_statement", "for_range_loop", "while_statement", "do_statement"]);
+/** [bound, moving]: the names a function binds, and the ones among them that move during a call: a loop's variable, one changed with
+ * += / ++ or by a lambda in it, declared or assigned more than once or inside a loop (as tracer.py's movement()). A name bound once and
+ * never changed keeps one value through a call: a size, an offset. */
+function movement(body: Node, params: string[]): [Set<string>, Set<string>] {
+  const count = new Map<string, number>(),
+    moving = new Set<string>();
+  const bind = (names: string[], moves: boolean) =>
+    names.forEach((x) => {
+      count.set(x, (count.get(x) || 0) + 1);
+      if (moves) moving.add(x);
+    });
+  const changed = (n: Node) =>
+    n.type === "update_expression" ? [field(n, "argument")] : n.type === "assignment_expression" ? [field(n, "left")] : [];
+  const ids = (xs: (Node | null)[]) => xs.filter((x): x is Node => x?.type === "identifier").map((x) => x.text);
+  bind(params, false);
+  (function visit(n: Node, inLoop: boolean) {
+    for (const c of n.namedChildren) {
+      if (c.type === "lambda_expression") {
+        (function inner(x: Node) {
+          ids(changed(x)).forEach((y) => moving.add(y)); // (a lambda that changes a name it captured)
+          x.namedChildren.forEach(inner);
+        })(c);
+        continue;
+      }
+      const loop = inLoop || LOOPS.has(n.type);
+      if (c.type === "declaration") bind(namesOf(c), loop);
+      else if (c.type === "for_range_loop") bind(declNames(field(c, "declarator")), true);
+      else if (c.type === "assignment_expression") bind(ids([field(c, "left")]), loop || field(c, "operator")?.text !== "=");
+      else if (c.type === "update_expression") bind(ids([field(c, "argument")]), true);
+      visit(c, loop);
+    }
+  })(body, false);
+  for (const [x, k] of count) if (k > 1) moving.add(x);
+  return [new Set(count.keys()), moving];
+}
+/** A midpoint: (lo + hi) / 2, lo + (hi - lo) / 2, (lo + hi) >> 1: halving something made of two different names (k - k / 2 isn't one). */
+function midpoint(n: Node) {
+  let halves = false;
+  const names = new Set<string>();
+  (function look(x: Node) {
+    if (x.type === "binary_expression") {
+      const op = field(x, "operator")?.text,
+        r = field(x, "right")?.text;
+      if ((op === "/" && r === "2") || (op === ">>" && r === "1")) halves = true;
+    }
+    if (x.type === "identifier") names.add(x.text);
+    x.namedChildren.forEach(look);
+  })(n);
+  return halves && names.size >= 2;
+}
 /** What a function definition is: its name, parameters, the class it belongs to, and how its returned values are logged.
  * @param {Node} fn */
 function fnInfo(fn) {
@@ -491,11 +543,29 @@ export function analyse(root: Node): Record<string, Pointers> {
   })(root);
 
   /** @type {Record<string, Pointers>} */ const out = {};
-  for (const { fn, info } of fns) {
+  // A function the code calls (a helper, a recursion) gets other values in each call, and so does a design problem's method (the input
+  // calls it again and again), so none of their names counts as fixed. The one the input calls once keeps a size it's given (k).
+  const called = new Set<string>();
+  (function calls(n: Node) {
+    if (n.type === "call_expression") {
+      const f = field(n, "function");
+      const nm = f?.type === "field_expression" ? field(f, "field") : f?.type === "qualified_identifier" ? field(f, "name") : f;
+      if (nm) called.add(nm.text);
+    }
+    if (n.type === "identifier" && n.parent?.type !== "function_declarator") called.add(n.text); // (passed along: a comparator)
+    n.namedChildren.forEach(calls);
+  })(root);
+  for (const { fn, info, cls } of fns) {
     const fnBody = field(fn, "body");
     if (!fnBody) continue;
+    const [bound, moving] = movement(fnBody, info.params);
+    const varies = called.has(info.name) || (!!cls && cls.name !== "Solution") || (!!info.owner && info.owner !== "Solution");
+    /** Whether x keeps one value through the call: a size or an offset, not a place, even as part of an index (nums[i + 1 - k]). Only
+     * the function's own names: a field or a global may change between calls. */
+    const fixed = (x: string) => !varies && bound.has(x) && !moving.has(x);
     /** @type {Record<string, Set<string>>} */ const idx = {},
-      keys = {};
+      keys = {},
+      derived: Record<string, Set<string>> = {};
     /** @type {Record<string, [Set<string>, Set<string>]>} */ const grid = {};
     const add = (/** @type {Record<string, Set<string>>} */ m, /** @type {string} */ k, /** @type {string} */ v) =>
       (m[k] ||= new Set()).add(v);
@@ -521,7 +591,11 @@ export function analyse(root: Node): Record<string, Pointers> {
           if (r?.type === "identifier") g[0].add(r.text);
           if (ix?.type === "identifier") g[1].add(ix.text);
         } else if (base(arg) && ix && ix.type !== "number_literal") {
-          for (const v of idents(ix)) add(idx, /** @type {string} */ base(arg), v);
+          // nums[i]: i is a place; nums[(lo + hi) / 2]: lo and hi are; nums[i + 1 - k]: i is, k (a size, fixed) isn't
+          const exact = ix.type === "identifier",
+            mid = midpoint(ix);
+          idx[/** @type {string} */ base(arg)] ||= new Set();
+          for (const v of idents(ix)) if (exact || mid || !fixed(v)) add(idx, /** @type {string} */ base(arg), v);
           if (ix.type === "identifier") add(keys, /** @type {string} */ base(arg), ix.text);
         }
       }
@@ -545,13 +619,30 @@ export function analyse(root: Node): Record<string, Pointers> {
         });
         for (const l of lens) if (l) for (const v of vars) add(idx, l, v);
       }
-      // int n = a.size(); n = a.size();
+      // a midpoint, int mid = lo + (hi - lo) / 2: its ends are places too (not pivot = nums[(lo + hi) / 2], an item)
+      const set =
+        n.type === "init_declarator"
+          ? [declNames(n), field(n, "value")]
+          : n.type === "assignment_expression" && field(n, "operator")?.text === "=" && field(n, "left")?.type === "identifier"
+            ? [[/** @type {Node} */ field(n, "left").text], field(n, "right")]
+            : null;
+      const reads = (x: Node | null): boolean => !!x && (x.type === "subscript_expression" || x.namedChildren.some(reads));
+      if (set && set[1] && midpoint(set[1] as Node) && !reads(set[1] as Node))
+        for (const v of set[0] as string[]) for (const y of idents(set[1] as Node)) if (y !== v) add(derived, v, y);
+      // int n = a.size(); n = a.size(): n is the length of a, its end. Not a count that starts there and then goes its own way (live =
+      // h.size(), then live++): that one isn't a place in a
       if (n.type === "init_declarator" && sizeOf(field(n, "value")))
-        for (const v of declNames(n)) add(idx, /** @type {string} */ sizeOf(field(n, "value")), v);
-      if (n.type === "assignment_expression" && field(n, "left")?.type === "identifier" && sizeOf(field(n, "right")))
+        for (const v of declNames(n)) if (!moving.has(v)) add(idx, /** @type {string} */ sizeOf(field(n, "value")), v);
+      if (
+        n.type === "assignment_expression" &&
+        field(n, "left")?.type === "identifier" &&
+        sizeOf(field(n, "right")) &&
+        !moving.has(/** @type {Node} */ field(n, "left").text)
+      )
         add(idx, /** @type {string} */ sizeOf(field(n, "right")), /** @type {Node} */ field(n, "left").text);
       for (const c of n.namedChildren) walk(c);
     })(fnBody);
+    for (const v of Object.values(idx as Record<string, Set<string>>)) for (const x of [...v]) derived[x]?.forEach((y) => v.add(y));
     const sorted = (m: Record<string, Set<string>>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].sort()]));
     const rec: Pointers = {
       idx: sorted(idx),

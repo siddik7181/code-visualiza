@@ -263,6 +263,20 @@ describe("what it reads out of the code", () => {
     assert.deepEqual(a.f.idx.a, ["i", "j"]);
   });
 
+  test("a size the code is given (k) isn't a pointer, nor a count started from .size(); a midpoint's ends are", () => {
+    const a = analyse(
+      root(`class Solution { public:
+  vector<double> medianSlidingWindow(vector<int>& nums, int k) {
+    vector<double> res; int live = 0; live = nums.size();
+    for (int i = k - 1; i < nums.size(); i++) { live++; res.push_back(nums[i + 1 - k]); }
+    return res; }
+  int search(vector<int>& nums, int t) { int lo = 0, hi = nums.size() - 1;
+    while (lo <= hi) { int mid = lo + (hi - lo) / 2; if (nums[mid] < t) lo = mid + 1; else hi = mid - 1; } return lo; } };`),
+    );
+    assert.deepEqual(a.medianSlidingWindow.idx.nums, ["i"]);
+    assert.deepEqual(a.search.idx.nums, ["hi", "lo", "mid"]);
+  });
+
   test("which variables index which containers, and which are stacks / queues / heaps (by their declared type)", () => {
     const a = analyse(
       root(`class A { stack<int> st; queue<int> q; priority_queue<int> pq;

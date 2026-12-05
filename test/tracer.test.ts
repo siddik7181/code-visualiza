@@ -197,6 +197,37 @@ describe("what the code's usage says about a variable", () => {
     assert.deepEqual(sum.pointers.f.idx.nums, ["i", "j"]);
   });
 
+  test("a size the code is given (k) isn't a pointer: not in an index (nums[i + 1 - k]), a slice's end (nums[:k]) or a half (k - k // 2)", () => {
+    const p = trace(
+      "def f(nums, k):\n    window = sorted(nums[:k])\n    size = k - k // 2\n    left = window[:size]\n    live = len(left)\n    for i in range(k, len(nums)):\n        live += 1\n        nums[i] += nums[i + 1 - k]\n    return live",
+      "f([1, 2, 3, 4], 2)",
+    ).pointers.f;
+    assert.deepEqual([p.idx.nums, p.idx.window], [["i"], []]); // (and live, a count started from len(left), points into nothing)
+    assert.equal(p.idx.left, undefined);
+    // (one set in the loop's body moves: s is a place, a new one each pass)
+    const s = trace("def g(nums, k):\n    for i in range(len(nums) - k):\n        s = i + k\n        nums[s - 1]", "g([1, 2, 3], 1)")
+      .pointers.g;
+    assert.deepEqual(s.idx.nums, ["s"]);
+  });
+
+  test("a helper's, a recursion's or a design problem's parameters are places (each call gets others); free names are judged where bound", () => {
+    const at = trace(
+      "def f(nums, k):\n    def at(i):\n        return nums[i + k]\n    return [at(i) for i in range(len(nums) - k)]",
+      "f([1, 2, 3], 1)",
+    ).pointers.at;
+    assert.deepEqual(at.idx.nums, ["i"]);
+    const ms = trace(
+      "def ms(a):\n    if len(a) <= 1:\n        return a\n    mid = len(a) // 2\n    return ms(a[:mid]) + ms(a[mid:])",
+      "ms([2, 1])",
+    );
+    assert.deepEqual(ms.pointers.ms.idx.a, ["mid"]);
+    const na = trace(
+      "class NumArray:\n    def __init__(self, nums):\n        self.pre = [0]\n        for x in nums:\n            self.pre.append(self.pre[-1] + x)\n    def sumRange(self, left, right):\n        return self.pre[right + 1] - self.pre[left]",
+      "a = NumArray([1, 2])\na.sumRange(0, 1)",
+    );
+    assert.deepEqual(na.pointers.sumRange.idx["self.pre"], ["left", "right"]);
+  });
+
   test("pivot = nums[(lo + hi) // 2] doesn't make pivot a pointer (subscript expressions excluded)", () => {
     const qs = trace("def partition(nums, lo, hi):\n    pivot = nums[(lo + hi) // 2]\n    return pivot", "partition([3, 1, 4], 0, 2)");
     // pivot is a value, not a pointer; only lo, hi should be pointers from the subscript index

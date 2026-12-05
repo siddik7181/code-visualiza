@@ -256,6 +256,19 @@ describe("what the code's usage says about a variable", () => {
     assert.deepEqual(run(code("(lo + hi) >> 1"), "bs([1, 2, 3])").pointers.bs.idx.nums, ["hi", "lo", "mid"]);
   });
 
+  test("a size the code is given (k) isn't a pointer: not in an index, a slice's end or a half; a count started from .length isn't either", () => {
+    const p = run(
+      "var f = function (nums, k) {\n  const half = Math.floor(k / 2);\n  let live = 0;\n  live = nums.length;\n  for (let i = k - 1; i < nums.length; i++) {\n    live++;\n    nums[i] += nums[i + 1 - k] + nums[half];\n  }\n  return nums.slice(0, k);\n};",
+      "f([1, 2, 3, 4], 2)",
+    ).pointers.f;
+    assert.deepEqual(p.idx.nums, ["half", "i"]); // (half indexes nums itself: it's that place; k, a size, isn't)
+    const design = run(
+      "var NumArray = function (nums) {\n  this.pre = [0];\n  for (const x of nums) this.pre.push(this.pre[this.pre.length - 1] + x);\n};\nNumArray.prototype.sumRange = function (left, right) {\n  return this.pre[right + 1] - this.pre[left];\n};",
+      "",
+    ).pointers.sumRange;
+    assert.deepEqual(design.idx["this.pre"], ["left", "right"]); // (a design problem's method: called again and again)
+  });
+
   test("pivot = nums[(lo + hi) >> 1] doesn't make pivot a pointer (subscript expressions excluded)", () => {
     const qs = run(
       "function partition(nums, lo, hi) {\n  const pivot = nums[(lo + hi) >> 1];\n  return pivot;\n}",
