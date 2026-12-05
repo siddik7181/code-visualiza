@@ -521,6 +521,70 @@ def links(fn, idx):
     return {"acc": acc, "iters": iters, "holds": {k: sorted(v) for k, v in holds.items()}}
 
 
+FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+LOOPS = (ast.For, ast.AsyncFor, ast.While)
+
+
+def target_names(t):
+    """The names an assignment's target binds (a, b = ... binds a and b; nums[i] = ... binds none)."""
+    if isinstance(t, ast.Name):
+        return [t.id]
+    if isinstance(t, (ast.Tuple, ast.List)):
+        return [x for e in t.elts for x in target_names(e)]
+    if isinstance(t, ast.Starred):
+        return target_names(t.value)
+    return []
+
+
+def movement(fn):
+    """(bound, moving): the names a function binds, and the ones among them that move during a call (a loop's variable, one changed with
+    += or by a function inside it, bound more than once or inside a loop). A name bound once and never changed keeps one value through
+    a call: a size, an offset."""
+    count, moving = {}, set()
+    if isinstance(fn, FUNCS):
+        a = fn.args
+        for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]:
+            if x:
+                count[x.arg] = 1
+
+    def visit(node, in_loop):
+        in_loop = in_loop or isinstance(node, LOOPS)  # (its children are in the loop: its body, its target)
+        for n in ast.iter_child_nodes(node):
+            if isinstance(n, (*FUNCS, ast.Lambda, ast.ClassDef)):
+                continue  # (its own scope)
+            bound, moves = [], False
+            if isinstance(n, ast.Assign):
+                bound = [x for t in n.targets for x in target_names(t)]
+            elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                bound = target_names(n.target)
+            elif isinstance(n, ast.AugAssign):
+                bound, moves = target_names(n.target), True
+            elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+                bound, moves = target_names(n.target), True
+            elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+                bound = target_names(n.optional_vars)
+            for x in bound:
+                count[x] = count.get(x, 0) + 1
+                if moves or in_loop:
+                    moving.add(x)
+            visit(n, in_loop)
+
+    visit(fn, False)
+    for d in ast.walk(fn):  # (nonlocal x in a function defined inside it: it changes x)
+        if d is not fn and isinstance(d, FUNCS):
+            moving.update(x for n in ast.walk(d) if isinstance(n, (ast.Nonlocal, ast.Global)) for x in n.names)
+    moving |= {x for x, c in count.items() if c > 1}
+    return set(count), moving
+
+
+def is_midpoint(node):
+    """(lo + hi) // 2, lo + (hi - lo) // 2, (lo + hi) >> 1: halving something made of two different names (k - k // 2 isn't one)."""
+    halves = any(isinstance(n, ast.BinOp) and isinstance(n.right, ast.Constant)
+                 and ((isinstance(n.op, (ast.FloorDiv, ast.Div)) and n.right.value == 2) or (isinstance(n.op, ast.RShift) and n.right.value == 1))
+                 for n in ast.walk(node))
+    return halves and len({n.id for n in ast.walk(node) if isinstance(n, ast.Name)}) >= 2
+
+
 def analyse(code):
     """{function: {"idx": {list: [index variables]}, "keys": {dict: [key variables]}, "grid": {grid: [[row variables], [column variables]]}}}"""
     out = {}
@@ -535,6 +599,38 @@ def analyse(code):
     # the top level of a script is analysed like a function named <module> (the name of its frame)
     top = ast.Module(body=[n for n in mod.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))], type_ignores=[])
     scopes = [("<module>", top)] + [(fn.name, fn) for fn in ast.walk(mod) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    # what each scope binds and changes, and the scope each function is defined in (where its free names are bound)
+    moves = {id(fn): movement(fn) for scope, fn in scopes}
+    outer, owner = {}, {}
+
+    def chain(node, around):
+        for c in ast.iter_child_nodes(node):
+            if isinstance(c, FUNCS):
+                outer[id(c)] = around
+                if isinstance(node, ast.ClassDef):
+                    owner[id(c)] = node.name
+                chain(c, c)
+            else:
+                chain(c, around)
+
+    chain(mod, top)
+    # A function the code calls or passes along (a helper, a recursion, a key=) gets other values in each call, and so does a design
+    # problem's method (MinStack.push: the input calls it again and again), so none of their names counts as fixed. The one the input
+    # calls once (the solution's method, a function), or a script's top level, keeps a size it's given (k) through the run.
+    used = {n.id for n in ast.walk(mod) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(mod) if isinstance(n, ast.Attribute)}
+    varies = {id(fn): scope != "<module>" and (scope in used or owner.get(id(fn), "Solution") != "Solution") for scope, fn in scopes}
+
+    def fixed(fn, x):
+        """Whether x keeps one value through a call of fn (where x is bound: fn, or a function around it): then it's a size or an offset,
+        not a place in a list, even when it's part of an index (nums[i + 1 - k]) or a slice's end (nums[:k])."""
+        f = fn
+        while f is not None:
+            bound, moving = moves[id(f)]
+            if x in bound:
+                return not varies[id(f)] and x not in moving
+            f = None if f is top else outer.get(id(f), top)
+        return False
+
     usage = {}  # scope -> (calls, heaps, inplace, swaps), classified at the end
     for scope, fn in scopes:
         idx, grid, keys, probes = {}, {}, {}, []
@@ -553,12 +649,13 @@ def analyse(code):
                 elif target_of(n.value) and isinstance(n.slice, ast.Name):  # nums[i] / seen[x]: an exact index or key
                     idx.setdefault(target_of(n.value), set()).add(n.slice.id)
                     keys.setdefault(target_of(n.value), set()).add(n.slice.id)
-                elif target_of(n.value) and isinstance(n.slice, ast.Slice):  # nums[lo:hi]
-                    bounds = [b for b in (n.slice.lower, n.slice.upper) if isinstance(b, ast.Name)]
-                    idx.setdefault(target_of(n.value), set()).update(b.id for b in bounds)
+                elif target_of(n.value) and isinstance(n.slice, ast.Slice):  # nums[lo:hi] (not nums[:k]: k is a size)
+                    bounds = [b.id for b in (n.slice.lower, n.slice.upper) if isinstance(b, ast.Name)]
+                    idx.setdefault(target_of(n.value), set()).update(b for b in bounds if not fixed(fn, b))
                 elif target_of(n.value) and not isinstance(n.slice, (ast.Slice, ast.Name, ast.Constant)):
-                    # nums[(lo + hi) // 2]: lo and hi are index variables (complex expression)
-                    idx.setdefault(target_of(n.value), set()).update(names(n.slice))
+                    # nums[(lo + hi) // 2]: lo and hi are index variables; nums[i + 1 - k]: i is, k (a size, fixed) isn't
+                    found = names(n.slice) - {c.func.id for c in ast.walk(n.slice) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+                    idx.setdefault(target_of(n.value), set()).update(found if is_midpoint(n.slice) else {x for x in found if not fixed(fn, x)})
             # how a variable is used decides its picture: a heap, a stack or a queue, bits, an array sorted in place
             if isinstance(n, ast.Call):
                 f = n.func
@@ -577,14 +674,16 @@ def analyse(code):
             if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Invert) and isinstance(n.operand, ast.Name):
                 bits.add(n.operand.id)
             e = expr(n.value) if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) else None
-            if (e and is_arithmetic(e)
-                    and any(isinstance(x, ast.BinOp) and isinstance(x.op, ast.FloorDiv) for x in ast.walk(n.value))):
-                # only midpoints: in j = i + k, k is a size, not a place; excludes pivot = nums[(lo + hi) // 2]
+            if e and is_arithmetic(e) and is_midpoint(n.value):
+                # only midpoints: in j = i + k, k is a size, not a place (and size = k - k // 2 isn't a midpoint); excludes
+                # pivot = nums[(lo + hi) // 2]
                 derived.setdefault(n.targets[0].id, set()).update(names(n.value) - {n.targets[0].id})
-            # n = len(array): n is the length of array, so it's an index/pointer (used as upper bound)
+            # n = len(array): n is the length of array, its end. Not a count that starts there and then goes its own way (live =
+            # len(heap), then live += 1): that one isn't a place in the array
             if (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
                     and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
-                    and n.value.func.id == "len" and len(n.value.args) == 1 and target_of(n.value.args[0])):
+                    and n.value.func.id == "len" and len(n.value.args) == 1 and target_of(n.value.args[0])
+                    and n.targets[0].id not in moves[id(fn)][1]):
                 idx.setdefault(target_of(n.value.args[0]), set()).add(n.targets[0].id)
             if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Tuple):  # a[i], a[j] = a[j], a[i]: elements swapped in place
                 subs = [target_of(e.value) for e in n.targets[0].elts if isinstance(e, ast.Subscript)]
