@@ -180,7 +180,7 @@
     margin-top: -4px;
     padding: 0 0 8px;
     border-bottom: 1px solid var(--color-kumo-hairline);
-    max-height: max(88px, 18cqh);
+    max-height: calc(max(88px, 18cqh) + 12px); /* (+ the room it keeps for the chips' rings: see .vz-now > .vz-varbar) */
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -242,7 +242,7 @@
       gap: 10px 16px;
       align-items: start; /* (a short structure keeps its own height) */
     }
-    .vz-frame:not(.collapsed) .vz-struct.vz-big {
+    .vz-frame:not(.collapsed) .vz-struct:is(.vz-big, .vz-wide) {
       grid-column: 1 / -1;
     }
   }
@@ -278,12 +278,15 @@
   .vz-sname span {
     color: var(--text-color-kumo-subtle);
   }
-  /* a picture too big for the room scrolls in its own box, which keeps what the line touched in view (keepInView) */
+  /* a picture too big for the room scrolls in its own box, which keeps what the line touched in view (keepInView). A box that scrolls
+     clips what's drawn past its edge, and a ring (a hovered variable's, the focus ring: up to 5px out) doesn't make it scroll: so the
+     box keeps 6px of room inside its edge, taken back with a margin, so the picture stays where it was and its rings show whole */
   .vz-scroll {
     overflow: auto;
-    max-height: max(120px, 100cqh - 56px);
+    max-height: max(134px, 100cqh - 42px);
     overscroll-behavior: contain;
-    padding-bottom: 2px;
+    margin: -6px -6px -4px;
+    padding: 6px 6px 8px;
   }
   /* a frame with only numbers (fib(n)) has no pictures: no empty row under its chips */
   .vz-structs:empty {
@@ -409,6 +412,29 @@
     border-right: 5px solid transparent;
     border-bottom: 6px solid var(--color-kumo-brand);
   }
+  /* the name: moved along when it's wider than its cell (--dx: it stays inside the picture, its arrow under the cell) */
+  .vz-ptr > span {
+    padding: 0 2px;
+    border-radius: var(--radius-sm);
+    background: var(--vz-label-bg, var(--color-kumo-canvas)); /* (a line from a row under it passes behind it) */
+    transform: translateX(var(--dx, 0px));
+    transition: transform var(--vz-dur, 320ms) cubic-bezier(0.3, 0.7, 0.3, 1);
+  }
+  /* a name a row lower (its neighbour's was in the way): a line from its arrow up to the cell (--stem, set in visualizer.ts) */
+  .vz-ptr::before {
+    content: "";
+    position: absolute;
+    left: calc(50% - 0.5px);
+    bottom: 100%;
+    width: 1px;
+    height: var(--stem, 0px);
+    background: color-mix(in oklab, var(--color-kumo-brand) 60%, transparent);
+    transition: height var(--vz-dur, 320ms);
+  }
+  /* the second name at an index: listed under the first, which has the arrow */
+  .vz-ptr.follow i {
+    visibility: hidden;
+  }
   .vz-ptr.past {
     opacity: 0.55;
   }
@@ -417,6 +443,9 @@
   }
   .vz-ptr.bad i {
     border-bottom-color: var(--color-kumo-danger);
+  }
+  .vz-ptr.bad::before {
+    background: var(--color-kumo-danger);
   }
   .vz-ptr.probe {
     color: var(--text-color-kumo-link);
@@ -430,6 +459,9 @@
   }
   .vz-ptr.meta i {
     border-bottom-color: var(--text-color-kumo-subtle);
+  }
+  .vz-ptr.meta::before {
+    background: var(--text-color-kumo-subtle);
   }
   /* under the items already where they'll be once sorted */
   .vz-brackets {
@@ -652,17 +684,31 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* the variables at a node, above it */
+  /* the variables at a node, above it (a row higher, --lv, where they'd run into a neighbour's) */
   .vz-nl {
     position: absolute;
     top: -17px;
     left: 50%;
-    transform: translateX(-50%);
+    transform: translate(-50%, calc(var(--lv, 0) * -15px));
     white-space: nowrap;
     font-size: var(--text-xs); /* kumo-exception: pointer names above nodes 58-64px apart (layered() gapX, NodesView pitch), 17px above */
     font-weight: 500;
     line-height: 16px;
     color: var(--text-color-kumo-link);
+    /* (a halo in the page's colour: a link drawn behind the names doesn't strike through them) */
+    text-shadow:
+      0 0 2px var(--color-kumo-canvas),
+      0 0 2px var(--color-kumo-canvas),
+      0 0 3px var(--color-kumo-canvas);
+  }
+  .vz-frame:not(.top) {
+    --vz-label-bg: var(--color-kumo-base); /* (a caller's card) */
+  }
+  .vz-frame:not(.top) .vz-nl {
+    text-shadow:
+      0 0 2px var(--color-kumo-base),
+      0 0 2px var(--color-kumo-base),
+      0 0 3px var(--color-kumo-base); /* (a caller's card is the base colour) */
   }
   .vz-node.hot {
     border-color: var(--color-kumo-brand);
@@ -1207,6 +1253,16 @@
   }
   :where(.link) {
     position: relative; /* (the views' own absolute positions win: :where adds no weight) */
+  }
+  /* a pointer: its name is ringed (not the whole slot under its cell) */
+  .vz-ptr.link[data-var] {
+    box-shadow: none;
+  }
+  .vz-ptr.link[data-var] > span {
+    background: var(--color-kumo-base);
+    box-shadow:
+      0 0 0 2px var(--color-kumo-brand),
+      0 0 0 5px color-mix(in oklab, var(--color-kumo-brand) 22%, transparent);
   }
   /* a dict row is clipped by the dict's rounded box: ringed inside */
   .vz-kv.link[data-var] {

@@ -177,6 +177,9 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    /* (6px of room inside its edge for the rings of what's at it, taken back with a margin: see .vz-scroll) */
+    margin: -6px;
+    padding: 6px;
   }
   /* the call tree: a flat Kumo card */
   .vz-pane {
@@ -244,10 +247,11 @@
     opacity: 0.45;
     transition-delay: 180ms;
   }
-  /* the variables close the column's top (its border is theirs) */
+  /* the variables close the column's top (its border is theirs). The row scrolls when it has many, so it keeps 6px of room inside its edge
+     for the chips' rings (hovered, focused), taken back with a margin */
   .vz-now > .vz-varbar {
-    margin-top: 0;
-    padding-bottom: 0;
+    margin: -6px;
+    padding: 6px;
     border-bottom: 0;
   }
 
