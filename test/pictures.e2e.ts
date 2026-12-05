@@ -5,6 +5,9 @@
 //   - a binary search tree's links go one level down, left to a smaller value and right to a bigger one (so it reads in sorted order)
 //   - a heap's tree holds the list's items in order; a call tree's links join a call to the call it made
 //   - the current call's picture of its nodes stays one picture while the call goes on (its nodes keep their places)
+//   - labels: a pointer's name inside its picture and clear of the others' (and of the lines down to names a row lower); the names over
+//     nodes clear of each other and inside the picture
+//   - room for rings: what can be ringed (hovered, focused, compared) and shows whole has its ring's 5px inside the box that clips it
 // Chrome comes from CHROME_PATH or the usual macOS place; without one, these tests are skipped.
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
@@ -151,6 +154,65 @@ function checkPictures(): { problems: string[]; pics: Pic[] } {
         problems.push("call tree: a link doesn't join a call to the call it made");
     }
   }
+  // labels: a pointer's name inside its picture, clear of the other names and of the lines going down past them; names over nodes apart
+  const box = (e: Element) => e.getBoundingClientRect();
+  const hit = (a, b, pad = 0.5) => a.left < b.right - pad && b.left < a.right - pad && a.top < b.bottom - pad && b.top < a.bottom - pad;
+  for (const arr of document.querySelectorAll(".vz-arr")) {
+    if (!(arr as HTMLElement).offsetParent) continue;
+    const a = box(arr);
+    const ptrs = [...arr.querySelectorAll(":scope > .vz-ptrs > .vz-ptr")];
+    const tags = ptrs.map((p) => ({ p, r: box(p.querySelector("span")) }));
+    for (const { p, r } of tags)
+      if (r.left < a.left - 0.5 || r.right > a.right + 0.5)
+        problems.push(`${name(arr)}: the name ${p.textContent} runs out of the picture`);
+    for (let x = 0; x < tags.length; x++)
+      for (let y = x + 1; y < tags.length; y++)
+        if (hit(tags[x].r, tags[y].r))
+          problems.push(`${name(arr)}: the names ${tags[x].p.textContent} and ${tags[y].p.textContent} overlap`);
+    for (const p of ptrs) {
+      const stem = parseFloat(getComputedStyle(p).getPropertyValue("--stem")) || 0;
+      if (!stem) continue;
+      const tip = box(p.querySelector("i"));
+      const line = { left: mid(tip).x - 0.5, right: mid(tip).x + 0.5, top: tip.top - stem, bottom: tip.top };
+      // (behind a name a row above it, which is drawn over it, is how it goes when a wide name covers its cell)
+      const z = (e: Element) => +getComputedStyle(e).zIndex || 0;
+      for (const q of tags)
+        if (q.p !== p && hit(line, q.r, 0) && !(z(q.p) > z(p)))
+          problems.push(`${name(arr)}: the line down to ${p.textContent} crosses ${q.p.textContent}`);
+    }
+  }
+  for (const nodes of document.querySelectorAll(".vz-nodes")) {
+    if (!(nodes as HTMLElement).offsetParent) continue;
+    const b = box(nodes);
+    const tags = [...nodes.querySelectorAll(":scope > .vz-node > .vz-nl")].filter((e) => e.textContent).map((e) => ({ e, r: box(e) }));
+    for (const { e, r } of tags)
+      if (r.left < b.left - 0.5 || r.top < b.top - 0.5) problems.push(`${name(nodes)}: the names ${e.textContent} run out of the picture`);
+    for (let x = 0; x < tags.length; x++)
+      for (let y = x + 1; y < tags.length; y++)
+        if (hit(tags[x].r, tags[y].r))
+          problems.push(`${name(nodes)}: the names ${tags[x].e.textContent} and ${tags[y].e.textContent} overlap`);
+  }
+  // room for rings: a ring doesn't make a box scroll, so one past the edge of what the box that clips its element can scroll to is cut
+  const right = document.querySelector(".vz-right");
+  for (const e of right.querySelectorAll(".vz-cell, .vz-gc, .vz-node, .vz-var, .vz-ptr > span, .vz-cnode, .vz-sitem, .vz-chip")) {
+    if (!(e as HTMLElement).offsetParent || e.closest(".vz-dict")) continue;
+    const r = box(e);
+    for (let p = e.parentElement; p && p !== right.parentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+      // (the edges of what the box can scroll to: a ring past them can't be brought into view)
+      const q = box(p),
+        L = q.left + p.clientLeft - p.scrollLeft,
+        T = q.top + p.clientTop - p.scrollTop,
+        R = L + p.scrollWidth,
+        B = T + p.scrollHeight;
+      if (r.left - 5 < L - 0.5 || r.right + 5 > R + 0.5 || r.top - 5 < T - 0.5 || r.bottom + 5 > B + 0.5)
+        problems.push(
+          `${e.textContent.trim().slice(0, 16)} (${e.className.split(" ")[0] || "a pointer's name"}): its ring would be cut by ${p.className.split(" ")[0]}`,
+        );
+      break;
+    }
+  }
   // the current call's node picture is the same picture as at the last step, while it's the same call
   const top = document.querySelector(".vz-frame.top");
   const nodesBox =
@@ -249,6 +311,44 @@ describe("the pictures, step by step in Chrome", { skip: !existsSync(CHROME) && 
       await idle(page);
       await stepThrough(page).catch((e) => assert.fail(`${ex.lang} · ${ex.title}\n${e.message}`));
     }
+    await page.close();
+  });
+
+  test("pointers are the places the code moves along: not a size it's given (k), nor a count; long names stay inside and apart", async () => {
+    const page = await open();
+    // the median of each window: k is a size (nums[i + 1 - k], window[:k - k // 2]) and max_heap_live a count started from len(): only i
+    // points into nums
+    await runCode(
+      page,
+      "python",
+      "class Solution:\n    def medianSlidingWindow(self, nums: list[int], k: int) -> list[float]:\n        window, max_heap, min_heap, res = [], [], [], []\n        max_heap_size, max_heap_live = k - k // 2, 0\n        for i in range(len(nums)):\n            if i <= k - 2:\n                window.append((nums[i], i))\n            if i == k - 2:\n                window.sort()\n                max_heap = [(-v, idx) for v, idx in window[:max_heap_size]]\n                heapify(max_heap)\n                max_heap_live = len(max_heap)\n                min_heap = window[max_heap_size:]\n                heapify(min_heap)\n            if i >= k - 1:\n                heappush(max_heap, (-nums[i], i))\n                max_heap_live += 1\n                res.append(-max_heap[0][0])\n                if nums[i + 1 - k] <= -max_heap[0][0]:\n                    max_heap_live -= 1\n        return res",
+      "[1,3,-1,-3,5,3,6,7]\n3",
+    );
+    const pointers = new Set<string>();
+    await stepThrough(page, () => []);
+    const frames = Number((await page.$eval(".vz-count", (e) => e.textContent)).split(" / ")[1]);
+    await page.keyboard.press("Home");
+    for (let k = 0; k < frames; k++) {
+      (await page.$$eval(".vz-ptr:not(.probe)", (ps) => ps.map((p) => p.textContent))).forEach((n) => pointers.add(n));
+      await page.keyboard.press("ArrowRight");
+    }
+    assert.deepEqual([...pointers].sort(), ["i"]);
+    // two pointers with long names, from both ends to the middle: their names stay inside the list and clear of each other
+    await runCode(
+      page,
+      "python",
+      "def maxArea(height):\n    left_index, right_index = 0, len(height) - 1\n    best_area = 0\n    while left_index < right_index:\n        best_area = max(best_area, (right_index - left_index) * min(height[left_index], height[right_index]))\n        if height[left_index] < height[right_index]:\n            left_index += 1\n        else:\n            right_index -= 1\n    return best_area",
+      "maxArea([1,8,6,2,5,4,8,3,7])",
+    );
+    await stepThrough(page);
+    // a lookup's long name (temperatures[stack[-1]]) covering the cell next to it: the pointer there still gets a row (its line behind it)
+    await runCode(
+      page,
+      "python",
+      "def dailyTemperatures(temperatures):\n    res = [0] * len(temperatures)\n    stack = []\n    for i, t in enumerate(temperatures):\n        while stack and temperatures[stack[-1]] < t:\n            j = stack.pop()\n            res[j] = i - j\n        stack.append(i)\n    return res",
+      "dailyTemperatures([73,74,75,71,69,72,76,73])",
+    );
+    await stepThrough(page);
     await page.close();
   });
 
