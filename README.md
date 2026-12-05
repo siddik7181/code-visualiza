@@ -35,6 +35,12 @@ JavaScript work without it, and a C++ run says what is missing.
   plays. The calls on the stack form the path to the current one, a caller waiting on a call shows its line with what's come back so
   far (`1 + ?`), and finished calls show what they returned. A call that redoes an earlier call (same arguments, and it recurses again)
   is dashed, with how many calls a memo / cache would save. Click a call to jump to it.
+- **Pointers**: a pointer is a variable the code moves along a list: an index (`nums[i]`), a midpoint's ends (`lo`, `hi`), a slice's
+  moving end. A size the code is given isn't one (`k` in `nums[i + 1 - k]` or `nums[:k]`, `size = k - k // 2`), nor a count that starts
+  from `len()` and then goes its own way; a helper's, a recursion's or a design problem's parameters are, since each call gets others.
+  The names at one index share its arrow, a name wider than its cell stays inside the picture, and names that would run into their
+  neighbours' go a row lower, with a line up to their cell (the names over nodes go a row higher instead). A hovered or focused
+  variable's rings are never cut off by the box a picture scrolls in.
 - **How the structures relate**: the items and cells the line that ran read and wrote (a copied value flies from one to the other), and in
   a DP table the cells not filled yet (dashed), so `dp[a] = min(dp[a], dp[a - c] + 1)` shows where the value came from (a table over two strings has their letters
   on its rows and columns). A sliding window's `left` is drawn with `right` even when the code never indexes with it. A stack of indexes
