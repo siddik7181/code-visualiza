@@ -277,7 +277,9 @@ export const Caption = forwardRef(function Caption(
       {view.frames ? (
         <div ref={body} className="grid content-start gap-1">
           <Text variant="secondary" truncate>
-            <span className="vz-where">{view.where || " "}</span>
+            <span className="vz-where" title={view.where || undefined}>
+              {view.where || " "}
+            </span>
           </Text>
           <Text variant="heading" as="h2">
             <span className="vz-say">

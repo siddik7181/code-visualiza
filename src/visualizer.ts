@@ -527,6 +527,43 @@ const fit = (e, text) => {
   e.title = text.length > 3 ? text : "";
 };
 
+/** One character of a picture's small labels (pointer names, the names over nodes: 12px monospace, so every character is as wide), in
+ * px: measured once, from the page's own styles, the first time a picture is on the page (until then, about what it is). */
+let labelCh = 0;
+function labelWidth(text: string, near: HTMLElement) {
+  if (!labelCh && near.isConnected) {
+    const probe = el("div", "vz-ptr");
+    probe.style.visibility = "hidden";
+    const t = el("span", "", "0".repeat(40));
+    probe.append(t);
+    near.append(probe);
+    labelCh = t.getBoundingClientRect().width / 40;
+    probe.remove();
+  }
+  return text.length * (labelCh || 7.3) + 4; // (+ the label's own padding)
+}
+const PTR_ROW = 16; // a pointer label's row under a list (matches .vz-ptr's line height)
+const NAME_ROW = 15; // a row of names over a node (.vz-nl)
+/** The names over nodes (.vz-nl, `head, slow`), lifted a row at a time until each clears the ones placed before it: the rows each node's
+ * names need (`items`: the node's centre, its top, its names). Returns node id -> row. */
+function stackNames(items: { id: any; x: number; top: number; text: string }[], near: HTMLElement) {
+  const placed = [],
+    row = new Map();
+  for (const it of [...items].sort((a, b) => a.top - b.top || a.x - b.x)) {
+    if (!it.text) continue;
+    const w = labelWidth(it.text, near),
+      lo = it.x - w / 2,
+      hi = it.x + w / 2;
+    let L = 0;
+    const box = (n) => [it.top - 17 - n * NAME_ROW, it.top - 1 - n * NAME_ROW];
+    while (L < 4 && placed.some((q) => !(hi + 4 <= q.lo || lo >= q.hi + 4) && box(L)[0] < q.b && box(L)[1] > q.t)) L++;
+    const [t, b] = box(L);
+    placed.push({ lo, hi, t, b });
+    row.set(it.id, L);
+  }
+  return row;
+}
+
 // A row of cells: lists, tuples, deques and indexed strings. Index pointers slide under the cells.
 class ArrayView {
   el: HTMLElement;
@@ -614,36 +651,65 @@ class ArrayView {
         return e;
       }),
     );
-    // pointers: one label per variable, stacked when several share a cell
-    const level = new Map();
+    // Pointers, under their cells. The names at one index share its arrow (listed under it, a row each). A name wider than its cell
+    // stays inside the picture (moved along, its arrow still under the cell), and names that would run into their neighbours' go down
+    // a row, with a line from their arrow up to the cell (placed clear of the other names: only when a wide name covers the cell does
+    // the line pass behind it).
+    const groups = new Map<number, any[]>();
+    for (const p of [...ptrs, ...meta]) groups.set(p.idx, [...(groups.get(p.idx) || []), p]);
+    const room = Math.max(cells.children.length, ...[...groups.keys()].map((k) => k + 1)) * CELL - 4;
+    const placed = [];
     const seen = new Set();
-    for (const p of [...ptrs, ...meta]) {
-      let e = this.ptrEls.get(p.name);
-      if (!e) {
-        e = el("div", "vz-ptr", p.name);
-        e.prepend(el("i"));
-        e.style.transform = `translateX(${p.idx * CELL}px)`;
-        this.ptrs.append(e);
-        this.ptrEls.set(p.name, e);
-      }
-      const lv = level.get(p.idx) || 0;
-      level.set(p.idx, lv + 1);
-      e.style.transform = `translateX(${p.idx * CELL}px) translateY(${lv * 16}px)`;
-      e.classList.toggle("past", p.idx >= items.length && !p.bad);
-      e.classList.toggle("bad", !!p.bad);
-      e.classList.toggle("probe", !!p.probe);
-      e.classList.toggle("meta", !!p.meta);
-      // add data-var for hover linking (skip probes and meta pointers)
-      if (!p.probe && !p.meta) e.dataset.var = p.name;
-      else delete e.dataset.var;
-      seen.add(p.name);
+    let rows = 0;
+    for (const [idx, ps] of [...groups].sort((a, b) => a[0] - b[0])) {
+      const w = Math.max(...ps.map((p) => labelWidth(p.name, this.el))),
+        cx = idx * CELL + 21;
+      let lo = cx - w / 2,
+        hi = cx + w / 2;
+      if (lo < 0) [lo, hi] = [0, w];
+      else if (hi > room && w <= room) [lo, hi] = [room - w, room];
+      // the first row where the names are clear of the others (or in other rows), this one's line clear of the names above it, and the
+      // names clear of lines going past them. When a wide name covers this cell, no row below it keeps the line clear: then the first row
+      // where the names are apart, the line passing behind the name above (names are drawn over the lines of the rows under them)
+      const apart = (q, L) => hi + 4 <= q.lo || lo >= q.hi + 4 || L + ps.length <= q.L || L >= q.L + q.n;
+      const clear = (q, L) =>
+        apart(q, L) && (!L || cx < q.lo - 2 || cx > q.hi + 2 || q.L >= L) && (!q.L || q.cx < lo - 2 || q.cx > hi + 2 || L >= q.L);
+      const last = Math.max(0, ...placed.map((q) => q.L + q.n)); // (apart from all of them there, at the latest)
+      let L = 0;
+      while (L < last && !placed.every((q) => clear(q, L))) L++;
+      if (!placed.every((q) => clear(q, L))) for (L = 0; !placed.every((q) => apart(q, L));) L++;
+      placed.push({ lo, hi, L, n: ps.length, cx });
+      rows = Math.max(rows, L + ps.length);
+      ps.forEach((p, r) => {
+        let e = this.ptrEls.get(p.name);
+        if (!e) {
+          e = el("div", "vz-ptr");
+          e.append(el("i"), el("span", "", p.name));
+          e.style.transform = `translateX(${p.idx * CELL}px) translateY(${(L + r) * PTR_ROW}px)`;
+          this.ptrs.append(e);
+          this.ptrEls.set(p.name, e);
+        }
+        e.style.transform = `translateX(${p.idx * CELL}px) translateY(${(L + r) * PTR_ROW}px)`;
+        e.style.setProperty("--dx", `${Math.round((lo + hi) / 2 - cx)}px`);
+        e.style.setProperty("--stem", `${r ? 0 : L * PTR_ROW}px`);
+        e.style.zIndex = String(50 - L - r); // (a name over the lines of the rows under it)
+        e.classList.toggle("follow", r > 0); // (listed under the first name at its index: the arrow is that one's)
+        e.classList.toggle("past", p.idx >= items.length && !p.bad);
+        e.classList.toggle("bad", !!p.bad);
+        e.classList.toggle("probe", !!p.probe);
+        e.classList.toggle("meta", !!p.meta);
+        // add data-var for hover linking (skip probes and meta pointers)
+        if (!p.probe && !p.meta) e.dataset.var = p.name;
+        else delete e.dataset.var;
+        seen.add(p.name);
+      });
     }
     for (const [name, e] of this.ptrEls)
       if (!seen.has(name)) {
         e.remove();
         this.ptrEls.delete(name);
       }
-    this.ptrs.style.height = `${Math.max(0, ...level.values()) * 16 + 4}px`;
+    this.ptrs.style.height = `${rows * PTR_ROW + 6}px`;
     this.prev = items;
   }
 }
@@ -1134,6 +1200,7 @@ class IntervalsView {
       if (bar.textContent !== text) {
         if (bar.textContent && animate) flash(bar);
         bar.textContent = text;
+        bar.title = text; // (a short interval's bar cuts its text short)
       }
       bar.style.transform = `translate(${x(a)}px, ${laneOf.get(i) * 26}px)`;
       bar.style.width = `${Math.max(18, (b - a) * scale)}px`;
@@ -1224,6 +1291,10 @@ class GraphView {
   svg: SVGElement;
   nodeEls: Map<any, HTMLElement>;
   arrow = markerId();
+  /** room kept above the top layer, and left of the leftmost nodes, for the names over them (a row each when they're stacked): it only
+   * grows, so the nodes never shift */
+  padY = 0;
+  padX = 0;
   constructor() {
     this.el = el("div", "vz-nodes vz-graph");
     this.svg = svgEl("svg");
@@ -1234,11 +1305,28 @@ class GraphView {
   }
   update({ nodes, edges }, labels, animate, { seen = new Set(), front = new Set(), notes = new Map(), edge = null } = {}) {
     const R = 16;
-    const { pos, W, H, layer } = layered(
+    const {
+      pos,
+      W: w,
+      H: h,
+      layer,
+    } = layered(
       nodes,
       edges,
       edges.some((e) => e[2] !== null && e[2] !== undefined),
     );
+    // names that would run into each other go up a row, and the graph moves down to keep room for the highest (the top layer's names
+    // were above the picture's edge)
+    const nameRow = stackNames(
+      nodes.map((id) => ({ id, x: pos.get(id)[0], top: pos.get(id)[1] - 17, text: (labels.get(id) || []).join(", ") })),
+      this.el,
+    );
+    this.padY = Math.max(this.padY, ...nodes.map((id) => (nameRow.has(id) ? 20 - (pos.get(id)[1] - 17) + nameRow.get(id) * NAME_ROW : 0)));
+    const half = (id) => (labels.get(id)?.length ? labelWidth(labels.get(id).join(", "), this.el) / 2 : 0);
+    this.padX = Math.max(this.padX, ...nodes.map((id) => Math.ceil(half(id) - pos.get(id)[0] + 2)));
+    for (const [id, [x, y]] of pos) pos.set(id, [x + this.padX, y + this.padY]);
+    const H = h + this.padY,
+      W = Math.max(w + this.padX, ...nodes.map((id) => Math.ceil(pos.get(id)[0] + half(id) + 2)));
     this.el.style.width = `${W}px`;
     this.el.style.height = `${H}px`;
     this.svg.setAttribute("width", String(W));
@@ -1302,6 +1390,7 @@ class GraphView {
       e.style.transform = `translate(${x - 17}px, ${y - 17}px)`; // (the node is 34px: centred on its place, where the edges end)
       const names = labels.get(id) || [];
       e.children[1].textContent = names.join(", ");
+      (e.children[1] as HTMLElement).style.setProperty("--lv", String(nameRow.get(id) || 0));
       // add data-var to label and node for hover linking
       if (names.length) {
         (e.children[1] as HTMLElement).dataset.var = names.join(" ");
@@ -1338,8 +1427,10 @@ class NodesView {
   order: any[];
   /** nodes placed while linked to nothing (a dummy head before its .next is set): placed again, by their neighbour, once linked */
   floating: Set<any>;
-  /** room kept left of the first node for the names above it (`self.head`): it only grows, so the nodes never shift */
+  /** room kept left of the first node for the names above it (`self.head`), and above the top nodes for their names (a row each when
+   * they're stacked): it only grows, so the nodes never shift */
   padX = 0;
+  padY = 0;
   arrow = markerId();
   constructor() {
     this.el = el("div", "vz-nodes");
@@ -1449,10 +1540,18 @@ class NodesView {
     const slot = tree || graph ? new Map() : this.place(ids, heap);
     if (!tree && !graph) for (const [id, k] of slot) pos.set(id, [k * 64 + 26, 56]);
     // the names above a node are centred on it: a long one over the first node would run out of the picture's left edge (and its box
-    // clips it), so the nodes move right by what the widest such name needs (~7.3px a character at 12px monospace)
-    const nameHalf = (id) => ((labels.get(id) || []).join(", ").length * 7.3) / 2;
+    // clips it), so the nodes move right by what the widest such name needs
+    const nameHalf = (id) => (labels.get(id)?.length ? labelWidth(labels.get(id).join(", "), this.el) / 2 : 0);
     this.padX = Math.max(this.padX, ...ids.map((id) => Math.ceil(nameHalf(id) - pos.get(id)[0] + 2)));
     if (this.padX > 0) for (const [id, [x, y]] of pos) pos.set(id, [x + this.padX, y]);
+    // names that would run into each other (`head` and `slow, fast` on neighbours) go up a row; the nodes move down to keep room for the
+    // highest names
+    const nameRow = stackNames(
+      ids.map((id) => ({ id, x: pos.get(id)[0], top: pos.get(id)[1] - R, text: (labels.get(id) || []).join(", ") })),
+      this.el,
+    );
+    this.padY = Math.max(this.padY, ...ids.map((id) => (nameRow.has(id) ? 20 - (pos.get(id)[1] - R) + nameRow.get(id) * NAME_ROW : 0)));
+    if (this.padY > 0) for (const [id, [x, y]] of pos) pos.set(id, [x, y + this.padY]);
     // links. A tree's and a graph's are straight; a list's go straight to the next place, and otherwise arc out of the row so they never
     // run through the nodes between: a link forward past other nodes under the row, one back (to the left: a reversed list) over it, a
     // prev / random link (dashed) under it; the farther it goes, the higher the arc, so two arcs don't lie on top of each other
@@ -1527,6 +1626,7 @@ class NodesView {
       n.style.transform = `translate(${pos.get(id)[0] - R}px, ${pos.get(id)[1] - R}px)`;
       const names = labels.get(id) || [];
       n.lastChild.textContent = names.join(", ");
+      (n.lastChild as HTMLElement).style.setProperty("--lv", String(nameRow.get(id) || 0));
       // add data-var to label and node for hover linking
       if (names.length) {
         (n.lastChild as HTMLElement).dataset.var = names.join(" ");
@@ -2272,6 +2372,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     if (right.clientWidth === rightWidth) return;
     rightWidth = right.clientWidth;
     freeRoom();
+    if (story.frames.length) holdRoom(); // (which pictures need a whole row, at this width)
     emit();
   });
   resized.observe(right);
@@ -2466,6 +2567,13 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
   // Boxes only grow while stepping, so nothing moves under the reader's eye from one step to the next: the variables and each picture
   // keep the most room they've needed (until the next run, or a change of the column's width). (The page does the same for the caption.)
   function holdRoom() {
+    // A picture wider than its half of the row (a wide column puts small pictures two to a row) takes the whole row instead of scrolling
+    // in half of it, and keeps it for the run, so it doesn't move from one step to the next. (All of them read, then the classes set.)
+    const narrow = [...stage.querySelectorAll(".vz-struct:not(.vz-big, .vz-wide)")].filter((w) => {
+      const box = w.querySelector(".vz-scroll");
+      return box && box.scrollWidth > box.clientWidth + 1;
+    });
+    narrow.forEach((w) => w.classList.add("vz-wide"));
     // (every height read first, then the boxes that grew written: reading after each write would lay the page out once per picture)
     const boxes = [varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[];
     const needs = boxes.map((el) => el.offsetHeight);
@@ -2479,6 +2587,7 @@ export function createPlayer(els: PlayerEls, hooks: PlayerHooks = {}) {
     room = new WeakMap();
     epoch++;
     for (const el of [varBar, ...stage.querySelectorAll(".vz-struct")] as HTMLElement[]) el.style.minHeight = "";
+    stage.querySelectorAll(".vz-wide").forEach((w) => w.classList.remove("vz-wide"));
   }
   // What the line touched stays in view without scrolling by hand: each of the current call's pictures scrolls its own box to the cells
   // the line touched (or else where its variables point), and the pictures' box to the picture the line touched.
